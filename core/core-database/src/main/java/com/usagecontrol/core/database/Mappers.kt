@@ -358,6 +358,7 @@ fun LaneEntity.toModel() = Lane(
     decayMinutes = decayMinutes,
     sound = sound,
     breakthroughsJson = breakthroughsJson,
+    batchTimesJson = batchTimesJson,
     isDefault = isDefault,
     sortOrder = sortOrder,
 )
@@ -370,6 +371,7 @@ fun Lane.toEntity() = LaneEntity(
     decayMinutes = decayMinutes,
     sound = sound,
     breakthroughsJson = breakthroughsJson,
+    batchTimesJson = batchTimesJson,
     isDefault = isDefault,
     sortOrder = sortOrder,
 )

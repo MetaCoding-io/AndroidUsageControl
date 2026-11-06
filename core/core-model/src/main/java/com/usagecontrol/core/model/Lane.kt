@@ -38,6 +38,8 @@ data class Lane(
     val sound: String? = null,
     /** JSON array of breakthrough conditions (people, keywords) that bypass the policy. */
     val breakthroughsJson: String = "[]",
+    /** JSON array of "HH:mm" local batch times for Batched lanes; "[]" = policy defaults. */
+    val batchTimesJson: String = "[]",
     val isDefault: Boolean = false,
     val sortOrder: Int = 0,
 )
@@ -90,10 +92,13 @@ object DefaultLanes {
     const val DIGEST_ID = 5L
     const val BLOCKED_ID = 6L
 
+    /** Batch times seeded on the default Batched lane (matches BatchSchedulePolicy defaults). */
+    const val BATCHED_TIMES_JSON = "[\"09:00\",\"12:30\",\"18:00\"]"
+
     val all: List<Lane> = listOf(
         Lane(INSTANT_ID, "Instant", 0xFFB4F03C.toInt(), LanePolicy.Instant, 60, isDefault = true, sortOrder = 0),   // lime
         Lane(PEOPLE_ID, "People", 0xFFFF6B5A.toInt(), LanePolicy.Instant, 240, isDefault = true, sortOrder = 1),    // coral
-        Lane(BATCHED_ID, "Batched", 0xFF2ED3E6.toInt(), LanePolicy.Batched, 180, isDefault = true, sortOrder = 2),  // cyan
+        Lane(BATCHED_ID, "Batched", 0xFF2ED3E6.toInt(), LanePolicy.Batched, 180, batchTimesJson = BATCHED_TIMES_JSON, isDefault = true, sortOrder = 2),  // cyan
         Lane(QUIET_ID, "Quiet", 0xFF9B7BFF.toInt(), LanePolicy.Quiet, 720, isDefault = true, sortOrder = 3),        // violet
         Lane(DIGEST_ID, "Digest", 0xFFFFB020.toInt(), LanePolicy.Digest, 1440, isDefault = true, sortOrder = 4),    // amber
         Lane(BLOCKED_ID, "Blocked", 0xFF8A94A6.toInt(), LanePolicy.Blocked, 0, isDefault = true, sortOrder = 5),    // slate

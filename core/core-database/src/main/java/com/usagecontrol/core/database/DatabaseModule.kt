@@ -36,6 +36,7 @@ object DatabaseModule {
                 UsageControlDatabase.MIGRATION_3_4,
                 UsageControlDatabase.MIGRATION_4_5,
                 UsageControlDatabase.MIGRATION_5_6,
+                UsageControlDatabase.MIGRATION_6_7,
             )
             .addCallback(UsageControlDatabase.SEED_CALLBACK)
             .build()

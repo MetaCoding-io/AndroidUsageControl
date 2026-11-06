@@ -10,7 +10,7 @@ import com.usagecontrol.core.model.LanePolicy
 object MirrorLifecycle {
 
     /** Mirror states (MirrorState names) whose Doorman mirror is currently shown. */
-    val SHOWN_STATES = setOf("MIRRORED", "RESTORED")
+    val SHOWN_STATES = setOf("MIRRORED", "RESTORED", "DELIVERED")
 
     /** removalReason recorded on a source row whose mirror decayed. */
     const val REASON_DECAYED = "DECAYED"

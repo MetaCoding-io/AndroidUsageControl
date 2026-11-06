@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.usagecontrol.core.database.UsageControlDatabase
+import com.usagecontrol.core.database.dao.LaneHeldCountRow
 import com.usagecontrol.core.database.dao.NotificationDao
 import com.usagecontrol.core.database.entity.NotificationEntity
 import kotlinx.coroutines.flow.first
@@ -333,5 +334,123 @@ class NotificationDaoTest {
     fun nextDecayAt_nullWhenNothingPending() = runBlocking {
         dao.upsertByKey(entity("plain"))
         assertNull(dao.nextDecayAt())
+    }
+
+    private fun held(key: String, laneId: Long, timestamp: Long = 1_000L, title: String = "Alice") =
+        entity(key, timestamp = timestamp).copy(laneId = laneId, title = title)
+
+    @Test
+    fun setHeld_heldForLane_onlyHeldRowsOfThatLaneOldestFirst() = runBlocking {
+        val late = dao.upsertByKey(held("late", laneId = 3, timestamp = 3_000L))
+        val early = dao.upsertByKey(held("early", laneId = 3, timestamp = 1_000L))
+        val otherLane = dao.upsertByKey(held("other", laneId = 7))
+        val mirrored = dao.upsertByKey(held("mirrored", laneId = 3))
+        dao.setHeld(late, heldUntil = 50_000L)
+        dao.setHeld(early, heldUntil = 40_000L)
+        dao.setHeld(otherLane, heldUntil = 60_000L)
+        dao.setMirror(mirrored, 5, "MIRRORED", null)
+
+        val rows = dao.heldForLane(3)
+
+        assertEquals(listOf(early, late), rows.map { it.id })
+        assertTrue(rows.all { it.mirrorState == "HELD" && it.mirrorId == null })
+        assertEquals(40_000L, rows[0].heldUntil)
+        assertTrue(dao.heldForLane(99).isEmpty())
+    }
+
+    @Test
+    fun heldCounts_totalAndPerLaneWithEarliestHeldUntil() = runBlocking {
+        assertEquals(0, dao.heldCountFlow().first())
+        assertTrue(dao.heldCountByLane().isEmpty())
+        dao.setHeld(dao.upsertByKey(held("a", laneId = 3)), 50_000L)
+        dao.setHeld(dao.upsertByKey(held("b", laneId = 3)), 40_000L)
+        dao.setHeld(dao.upsertByKey(held("c", laneId = 7)), 60_000L)
+        dao.upsertByKey(held("d", laneId = 3)) // never held
+        dao.setHeld(dao.upsertByKey(entity("noLane")), 1L) // unrouted rows have no lane to batch into
+
+        assertEquals(4, dao.heldCountFlow().first())
+        val byLane = dao.heldCountByLaneFlow().first().sortedBy { it.laneId }
+        assertEquals(listOf(LaneHeldCountRow(3, 2, 40_000L), LaneHeldCountRow(7, 1, 60_000L)), byLane)
+        assertEquals(byLane, dao.heldCountByLane().sortedBy { it.laneId })
+    }
+
+    @Test
+    fun rescheduleHeld_movesOnlyHeldRowsOfLane() = runBlocking {
+        val a = dao.upsertByKey(held("a", laneId = 3))
+        val other = dao.upsertByKey(held("o", laneId = 7))
+        dao.setHeld(a, 10_000L)
+        dao.setHeld(other, 10_000L)
+
+        assertEquals(1, dao.rescheduleHeld(3, 99_000L))
+        assertEquals(99_000L, dao.getById(a)!!.heldUntil)
+        assertEquals(10_000L, dao.getById(other)!!.heldUntil)
+    }
+
+    @Test
+    fun markDelivered_onlyChangesHeldRows_andClearsHeldUntil() = runBlocking {
+        val heldRow = dao.upsertByKey(held("h", laneId = 3))
+        val blocked = dao.upsertByKey(held("b", laneId = 3))
+        dao.setHeld(heldRow, 10_000L)
+        dao.setMirror(blocked, null, "BLOCKED", null)
+
+        assertEquals(1, dao.markDelivered(listOf(heldRow, blocked, 12345L), deliveredAt = 20_000L))
+        assertEquals(0, dao.markDelivered(emptyList(), deliveredAt = 20_000L))
+
+        val row = dao.getById(heldRow)!!
+        assertEquals("DELIVERED", row.mirrorState)
+        assertNull(row.heldUntil)
+        assertEquals(20_000L, row.deliveredAt)
+        assertEquals("BLOCKED", dao.getById(blocked)!!.mirrorState)
+        assertEquals(0, dao.heldCountFlow().first())
+        assertEquals("redelivery is a no-op", 0, dao.markDelivered(listOf(heldRow), 30_000L))
+    }
+
+    @Test
+    fun setDeliveredMirror_tracksDecayLikeOtherShownMirrors() = runBlocking {
+        val id = dao.upsertByKey(held("h", laneId = 3))
+        val stillHeld = dao.upsertByKey(held("s", laneId = 3))
+        dao.setHeld(id, 10_000L)
+        dao.setHeld(stillHeld, 10_000L)
+        dao.markDelivered(listOf(id), 20_000L)
+
+        assertEquals(1, dao.setDeliveredMirror(id, mirrorId = 77, decayAt = 25_000L))
+        assertEquals("held rows are not delivered mirrors", 0, dao.setDeliveredMirror(stillHeld, 78, 25_000L))
+
+        assertEquals(id, dao.findByMirrorId(77)!!.id)
+        assertEquals(25_000L, dao.nextDecayAt())
+        assertEquals(listOf(id), dao.dueForDecay(now = 30_000L).map { it.id })
+    }
+
+    @Test
+    fun lastDeliveredAtForSender_usesDeliveryTimeAndIgnoresHeldBlockedAndOtherSenders() = runBlocking {
+        assertNull(dao.lastDeliveredAtForSender("com.example.chat", "Alice"))
+        // immediate mirror at post time 1_000
+        dao.setMirror(dao.upsertByKey(held("m", laneId = 3, timestamp = 1_000L)), 1, "MIRRORED", null)
+        // held at 2_000, delivered at 9_000
+        val d = dao.upsertByKey(held("d", laneId = 3, timestamp = 2_000L))
+        dao.setHeld(d, 9_000L)
+        dao.markDelivered(listOf(d), 9_000L)
+        // never shown: held / blocked, both newer
+        dao.setHeld(dao.upsertByKey(held("h", laneId = 3, timestamp = 20_000L)), 30_000L)
+        dao.setMirror(dao.upsertByKey(held("b", laneId = 3, timestamp = 21_000L)), null, "BLOCKED", null)
+        // other sender, and same title in another app
+        dao.setMirror(dao.upsertByKey(held("bob", laneId = 3, timestamp = 22_000L, title = "Bob")), 2, "MIRRORED", null)
+        dao.setMirror(
+            dao.upsertByKey(entity("otherApp", timestamp = 23_000L, pkg = "com.other").copy(laneId = 3)),
+            3, "MIRRORED", null,
+        )
+
+        assertEquals(9_000L, dao.lastDeliveredAtForSender("com.example.chat", "Alice"))
+        assertEquals(22_000L, dao.lastDeliveredAtForSender("com.example.chat", "Bob"))
+        assertNull(dao.lastDeliveredAtForSender("com.example.chat", "Carol"))
+    }
+
+    @Test
+    fun lastDeliveredAtForSender_prefersShortcutIdOverTitle() = runBlocking {
+        val id = dao.upsertByKey(held("s", laneId = 3, timestamp = 5_000L).copy(shortcutId = "conv-1"))
+        dao.setMirror(id, 1, "MIRRORED", null)
+
+        assertEquals(5_000L, dao.lastDeliveredAtForSender("com.example.chat", "conv-1"))
+        assertNull("title is not the key when a shortcut id exists", dao.lastDeliveredAtForSender("com.example.chat", "Alice"))
     }
 }

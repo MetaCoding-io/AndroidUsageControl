@@ -39,6 +39,14 @@ class LaneRepository @Inject constructor(
     suspend fun saveLane(lane: Lane): Long =
         if (lane.id == 0L) laneDao.insert(lane.toEntity()) else lane.id.also { laneDao.update(lane.toEntity()) }
 
+    /** Replaces a lane's batch times (batchTimesJson); false when the lane does not exist. */
+    suspend fun setBatchTimes(laneId: Long, batchTimesJson: String): Boolean {
+        val lane = laneDao.getById(laneId) ?: return false
+        laneDao.update(lane.copy(batchTimesJson = batchTimesJson))
+        Log.i(TAG, "batch times set lane=$laneId times=$batchTimesJson")
+        return true
+    }
+
     /**
      * Deletes a custom lane; default lanes are kept. Routes pointing at it fall back
      * to the app/category default on next resolution.

@@ -169,4 +169,70 @@ class MigrationTest {
         }
         db.close()
     }
+
+    @Test
+    fun migrate6To7_addsBatchColumnsAndSeedsBatchedLaneTimes() {
+        helper.createDatabase(dbName, 6).use { db ->
+            UsageControlDatabase.seedDefaultLanes(db)
+            db.execSQL(
+                "INSERT INTO lanes (id, name, colorArgb, policy, decayMinutes, sound, breakthroughsJson, " +
+                    "isDefault, sortOrder) VALUES (7, 'Custom', 0, 'Batched', 60, NULL, '[]', 0, 6)"
+            )
+            db.execSQL(
+                "INSERT INTO notifications (packageName, appName, title, text, subText, category, " +
+                    "priority, timestamp, groupKey, isOngoing, userAction, actionTimestamp, " +
+                    "ruleIdIfAutoDismissed, `key`, laneId, mirrorId, mirrorState, decayAt) VALUES " +
+                    "('com.example.a', 'A', 't', 'x', NULL, NULL, 0, 1000, NULL, 0, 'NONE', NULL, NULL, " +
+                    "'k1', 3, 9, 'MIRRORED', 5000)"
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbName, 7, true, UsageControlDatabase.MIGRATION_6_7)
+
+        db.query("SELECT id, batchTimesJson FROM lanes ORDER BY id").use { c ->
+            assertEquals(7, c.count)
+            while (c.moveToNext()) {
+                val expected = if (c.getLong(0) == DefaultLanes.BATCHED_ID) DefaultLanes.BATCHED_TIMES_JSON else "[]"
+                assertEquals("lane ${c.getLong(0)}", expected, c.getString(1))
+            }
+        }
+        db.query("SELECT mirrorId, mirrorState, decayAt, heldUntil, deliveredAt FROM notifications").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(9, c.getInt(0))
+            assertEquals("MIRRORED", c.getString(1))
+            assertEquals(5000L, c.getLong(2))
+            assertTrue("existing rows were never held", c.isNull(3))
+            assertTrue(c.isNull(4))
+        }
+        db.close()
+    }
+
+    @Test
+    fun migrate6To7_keepsUserSetBatchTimes() {
+        helper.createDatabase(dbName, 6).use { db -> UsageControlDatabase.seedDefaultLanes(db) }
+        val db = helper.runMigrationsAndValidate(dbName, 7, true, UsageControlDatabase.MIGRATION_6_7)
+        db.execSQL("UPDATE lanes SET batchTimesJson = '[\"07:15\"]' WHERE id = ${DefaultLanes.BATCHED_ID}")
+        // Re-seeding (as a re-run of the seed would) must not clobber user times.
+        UsageControlDatabase.seedDefaultBatchTimes(db)
+        db.query("SELECT batchTimesJson FROM lanes WHERE id = ${DefaultLanes.BATCHED_ID}").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("[\"07:15\"]", c.getString(0))
+        }
+        db.close()
+    }
+
+    @Test
+    fun migrate3To7_chainsMigrations() {
+        helper.createDatabase(dbName, 3).close()
+        val db = helper.runMigrationsAndValidate(
+            dbName, 7, true,
+            UsageControlDatabase.MIGRATION_3_4, UsageControlDatabase.MIGRATION_4_5,
+            UsageControlDatabase.MIGRATION_5_6, UsageControlDatabase.MIGRATION_6_7,
+        )
+        db.query("SELECT batchTimesJson FROM lanes WHERE id = ${DefaultLanes.BATCHED_ID}").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(DefaultLanes.BATCHED_TIMES_JSON, c.getString(0))
+        }
+        db.close()
+    }
 }

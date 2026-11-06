@@ -321,18 +321,81 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications WHERE mirrorId = :mirrorId ORDER BY timestamp DESC LIMIT 1")
     suspend fun findByMirrorId(mirrorId: Int): NotificationEntity?
 
-    /** Shown mirrors (MIRRORED/RESTORED) whose decayAt has passed [now], oldest first. */
+    /** Shown mirrors (MIRRORED/RESTORED/DELIVERED) whose decayAt has passed [now], oldest first. */
     @Query("""
         SELECT * FROM notifications
-        WHERE mirrorState IN ('MIRRORED', 'RESTORED') AND decayAt IS NOT NULL AND decayAt <= :now
+        WHERE mirrorState IN ('MIRRORED', 'RESTORED', 'DELIVERED') AND decayAt IS NOT NULL AND decayAt <= :now
         ORDER BY decayAt ASC
         LIMIT :limit
     """)
     suspend fun dueForDecay(now: Long, limit: Int = 200): List<NotificationEntity>
 
     /** Earliest pending decay time among shown mirrors, for scheduling the one-off decay pass. */
-    @Query("SELECT MIN(decayAt) FROM notifications WHERE mirrorState IN ('MIRRORED', 'RESTORED') AND decayAt IS NOT NULL")
+    @Query("SELECT MIN(decayAt) FROM notifications WHERE mirrorState IN ('MIRRORED', 'RESTORED', 'DELIVERED') AND decayAt IS NOT NULL")
     suspend fun nextDecayAt(): Long?
+
+    // -- Batching (R014, S03) --
+
+    /** Hold a row for its Batched lane: original cancelled, no mirror, delivery due at [heldUntil]. */
+    @Query("UPDATE notifications SET mirrorId = NULL, mirrorState = 'HELD', heldUntil = :heldUntil, decayAt = NULL WHERE id = :id")
+    suspend fun setHeld(id: Long, heldUntil: Long): Int
+
+    /** Rows held for [laneId], oldest first: the next batch summary's content. */
+    @Query("SELECT * FROM notifications WHERE mirrorState = 'HELD' AND laneId = :laneId ORDER BY timestamp ASC LIMIT :limit")
+    suspend fun heldForLane(laneId: Long, limit: Int = 500): List<NotificationEntity>
+
+    /** Total held rows across lanes (Now hero). */
+    @Query("SELECT COUNT(*) FROM notifications WHERE mirrorState = 'HELD'")
+    fun heldCountFlow(): Flow<Int>
+
+    /** Held rows per lane with the earliest scheduled delivery (Next batch card, alarm rescheduling). */
+    @Query("""
+        SELECT laneId, COUNT(*) AS count, MIN(heldUntil) AS nextHeldUntil
+        FROM notifications
+        WHERE mirrorState = 'HELD' AND laneId IS NOT NULL
+        GROUP BY laneId
+    """)
+    fun heldCountByLaneFlow(): Flow<List<LaneHeldCountRow>>
+
+    /** One-shot [heldCountByLaneFlow] for rescheduling alarms after boot or a clock change. */
+    @Query("""
+        SELECT laneId, COUNT(*) AS count, MIN(heldUntil) AS nextHeldUntil
+        FROM notifications
+        WHERE mirrorState = 'HELD' AND laneId IS NOT NULL
+        GROUP BY laneId
+    """)
+    suspend fun heldCountByLane(): List<LaneHeldCountRow>
+
+    /** Move held rows for [laneId] to a new delivery time (Keep holding). */
+    @Query("UPDATE notifications SET heldUntil = :heldUntil WHERE mirrorState = 'HELD' AND laneId = :laneId")
+    suspend fun rescheduleHeld(laneId: Long, heldUntil: Long): Int
+
+    /**
+     * Mark held rows delivered at [deliveredAt]. Only HELD rows change, so a row the user
+     * already handled elsewhere is not resurrected. Record the posted mirror with [setDeliveredMirror].
+     */
+    @Query("""
+        UPDATE notifications SET mirrorState = 'DELIVERED', heldUntil = NULL, deliveredAt = :deliveredAt
+        WHERE id IN (:ids) AND mirrorState = 'HELD'
+    """)
+    suspend fun markDelivered(ids: List<Long>, deliveredAt: Long): Int
+
+    /** Attach the posted mirror to a DELIVERED row without changing its state. */
+    @Query("UPDATE notifications SET mirrorId = :mirrorId, decayAt = :decayAt WHERE id = :id AND mirrorState = 'DELIVERED'")
+    suspend fun setDeliveredMirror(id: Long, mirrorId: Int, decayAt: Long?): Int
+
+    /**
+     * When this sender (package + person key, see Route.personKeyOf) was last shown to the
+     * user: delivery time for batch-delivered rows, post time for immediate mirrors. Null when
+     * never shown. Drives the BatchSchedulePolicy sender cooldown.
+     */
+    @Query("""
+        SELECT MAX(COALESCE(deliveredAt, timestamp)) FROM notifications
+        WHERE packageName = :packageName
+        AND COALESCE(NULLIF(shortcutId, ''), title) = :personKey
+        AND mirrorState IN ('MIRRORED', 'RESTORED', 'DELIVERED', 'DECAYED')
+    """)
+    suspend fun lastDeliveredAtForSender(packageName: String, personKey: String): Long?
 
     // Hour-of-day distribution of dismissed notifications per app
     @Query("""
@@ -412,6 +475,12 @@ data class AppLaneCountRow(
     val packageName: String,
     val laneId: Long?,
     val count: Int,
+)
+
+data class LaneHeldCountRow(
+    val laneId: Long,
+    val count: Int,
+    val nextHeldUntil: Long?,
 )
 
 data class UnroutedRow(

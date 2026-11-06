@@ -36,7 +36,7 @@ import com.usagecontrol.core.model.DefaultLanes
         LaneEntity::class,
         RouteEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class UsageControlDatabase : RoomDatabase() {
@@ -150,14 +150,37 @@ abstract class UsageControlDatabase : RoomDatabase() {
             }
         }
 
-        /** Seeds [DefaultLanes] on fresh installs (upgrades are seeded by [MIGRATION_4_5]). */
-        val SEED_CALLBACK = object : Callback() {
-            override fun onCreate(db: SupportSQLiteDatabase) {
-                seedDefaultLanes(db)
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // DDL must match the generated schemas/.../7.json exactly.
+                db.execSQL("ALTER TABLE `lanes` ADD COLUMN `batchTimesJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `notifications` ADD COLUMN `heldUntil` INTEGER")
+                db.execSQL("ALTER TABLE `notifications` ADD COLUMN `deliveredAt` INTEGER")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_mirrorState` ON `notifications` (`mirrorState`)")
+                seedDefaultBatchTimes(db)
             }
         }
 
-        /** Idempotent: existing rows with the fixed default ids are kept. */
+        /** Seeds [DefaultLanes] on fresh installs (upgrades are seeded by [MIGRATION_4_5] and [MIGRATION_6_7]). */
+        val SEED_CALLBACK = object : Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                seedDefaultLanes(db)
+                seedDefaultBatchTimes(db)
+            }
+        }
+
+        /** Gives the default Batched lane its batch times unless the user already set some. */
+        fun seedDefaultBatchTimes(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "UPDATE `lanes` SET `batchTimesJson` = ? WHERE `id` = ? AND `batchTimesJson` = '[]'",
+                arrayOf<Any?>(DefaultLanes.BATCHED_TIMES_JSON, DefaultLanes.BATCHED_ID),
+            )
+        }
+
+        /**
+         * Idempotent: existing rows with the fixed default ids are kept. Inserts only v5
+         * columns because [MIGRATION_4_5] runs it before batchTimesJson exists.
+         */
         fun seedDefaultLanes(db: SupportSQLiteDatabase) {
             DefaultLanes.all.forEach { lane ->
                 db.execSQL(

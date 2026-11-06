@@ -1,5 +1,6 @@
 package com.usagecontrol.core.database.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -13,6 +14,9 @@ data class LaneEntity(
     val decayMinutes: Int,
     val sound: String?,
     val breakthroughsJson: String,
+    // v7: JSON array of "HH:mm" batch times
+    @ColumnInfo(defaultValue = "[]")
+    val batchTimesJson: String = "[]",
     val isDefault: Boolean,
     val sortOrder: Int,
 )

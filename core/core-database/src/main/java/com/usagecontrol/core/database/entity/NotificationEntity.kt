@@ -15,6 +15,7 @@ import androidx.room.PrimaryKey
         Index("laneId"),
         Index("mirrorId"),
         Index("decayAt"),
+        Index("mirrorState"),
     ]
 )
 data class NotificationEntity(
@@ -66,6 +67,9 @@ data class NotificationEntity(
     val mirrorId: Int? = null,
     val mirrorState: String? = null,
     val decayAt: Long? = null,
+    // v7: batching; heldUntil = scheduled batch delivery while HELD, deliveredAt = when a held row was delivered
+    val heldUntil: Long? = null,
+    val deliveredAt: Long? = null,
 )
 
 /** Lifecycle of a notification's Doorman mirror, persisted by [name] in NotificationEntity.mirrorState. */
@@ -74,7 +78,13 @@ enum class MirrorState {
     MIRRORED,
     BLOCKED,
     DECAYED,
-    RESTORED;
+    RESTORED,
+
+    /** Held for a Batched lane's next batch; original cancelled, no mirror yet. */
+    HELD,
+
+    /** Held row delivered as a mirror at a batch (or Deliver all). */
+    DELIVERED;
 
     companion object {
         fun fromName(name: String?): MirrorState? = entries.firstOrNull { it.name == name }
