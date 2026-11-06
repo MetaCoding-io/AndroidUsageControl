@@ -126,13 +126,26 @@ object BatchSchedulePolicy {
         maxDelayMinutes: Int = DEFAULT_MAX_DELAY_MINUTES,
     ): BreakpointDecision {
         val dueAt = nextBatchAtMillis(batchTimes, heldSinceMillis, zone)
-        if (nowMillis < dueAt) return BreakpointDecision(false, "before-batch")
+        return deliverEarlyAt(event, dueAt, nowMillis, maxDelayMinutes)
+    }
+
+    /**
+     * [deliverEarly] for a batch already known to be due at [dueAtMillis] (a held row's
+     * heldUntil, which Keep holding may have moved past the batch after heldSince).
+     */
+    fun deliverEarlyAt(
+        event: BreakpointEvent,
+        dueAtMillis: Long,
+        nowMillis: Long,
+        maxDelayMinutes: Int = DEFAULT_MAX_DELAY_MINUTES,
+    ): BreakpointDecision {
+        if (nowMillis < dueAtMillis) return BreakpointDecision(false, "before-batch")
         return when (event) {
             BreakpointEvent.ScreenOff -> BreakpointDecision(true, "breakpoint-screen-off")
             BreakpointEvent.AppSwitch -> BreakpointDecision(true, "breakpoint-app-switch")
             BreakpointEvent.Tick -> when {
                 maxDelayMinutes <= 0 -> BreakpointDecision(true, "batch-due")
-                nowMillis >= deferralDeadline(dueAt, maxDelayMinutes) -> BreakpointDecision(true, "max-delay")
+                nowMillis >= deferralDeadline(dueAtMillis, maxDelayMinutes) -> BreakpointDecision(true, "max-delay")
                 else -> BreakpointDecision(false, "deferred-awaiting-breakpoint")
             }
         }

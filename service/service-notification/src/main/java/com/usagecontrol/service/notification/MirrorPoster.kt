@@ -46,10 +46,29 @@ class MirrorPoster @Inject constructor(
         )
         val mirrored = MirrorMapping.mirroredLanes(lanes)
         mirrored.forEach { createChannel(nm, it) }
-        val stale = MirrorMapping.staleChannels(nm.notificationChannels.map { it.id }, lanes)
+        val batched = BatchSummaryMapping.batchedLanes(lanes)
+        batched.forEach { createBatchChannel(nm, it) }
+        val existing = nm.notificationChannels.map { it.id }
+        val stale = MirrorMapping.staleChannels(existing, lanes) + BatchSummaryMapping.staleBatchChannels(existing, lanes)
         stale.forEach(nm::deleteNotificationChannel)
-        Log.i(TAG, "channels ensured=${mirrored.map { it.id }} deleted=$stale")
+        Log.i(TAG, "channels ensured=${mirrored.map { it.id }} batch=${batched.map { it.id }} deleted=$stale")
         return mirrored.size
+    }
+
+    /**
+     * Creates [lane]'s batch summary channel when missing and returns its id; null when the
+     * lane does not batch or there is no NotificationManager.
+     */
+    fun ensureBatchChannel(lane: Lane): String? {
+        val nm = manager ?: return null
+        val channelId = BatchSummaryMapping.channelIdFor(lane.id)
+        if (nm.getNotificationChannel(channelId) == null) {
+            nm.createNotificationChannelGroup(
+                NotificationChannelGroup(MirrorMapping.CHANNEL_GROUP_ID, MirrorMapping.CHANNEL_GROUP_NAME),
+            )
+            createBatchChannel(nm, lane)
+        }
+        return channelId
     }
 
     /**
@@ -329,6 +348,21 @@ class MirrorPoster @Inject constructor(
             .setOnlyAlertOnce(true)
         if (silent) summary.setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
         nm.notify(MirrorMapping.summaryIdFor(lane.id), summary.build())
+    }
+
+    /** One DEFAULT-importance channel per Batched lane: the batch summary is the moment it lands. */
+    private fun createBatchChannel(nm: NotificationManager, lane: Lane) {
+        val channel = NotificationChannel(
+            BatchSummaryMapping.channelIdFor(lane.id),
+            "${lane.name} batches",
+            BatchSummaryMapping.IMPORTANCE_DEFAULT,
+        ).apply {
+            group = MirrorMapping.CHANNEL_GROUP_ID
+            description = "Doorman batch summaries for the ${lane.name} lane"
+            setShowBadge(true)
+            lightColor = lane.colorArgb
+        }
+        nm.createNotificationChannel(channel)
     }
 
     private fun createChannel(nm: NotificationManager, lane: Lane) {

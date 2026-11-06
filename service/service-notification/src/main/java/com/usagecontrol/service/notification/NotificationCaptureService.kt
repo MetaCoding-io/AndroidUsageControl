@@ -1,11 +1,16 @@
 package com.usagecontrol.service.notification
 
 import android.app.Notification
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.usagecontrol.core.common.AppNameResolver
 import com.usagecontrol.core.database.LaneRepository
 import com.usagecontrol.core.database.dao.LiveNotificationDao
@@ -18,6 +23,9 @@ import com.usagecontrol.core.model.Lane
 import com.usagecontrol.core.model.NotificationAction
 import com.usagecontrol.core.model.Route
 import com.usagecontrol.core.model.RulePillar
+import com.usagecontrol.core.model.LanePolicy
+import com.usagecontrol.core.rules.BatchSchedulePolicy
+import com.usagecontrol.core.rules.BreakpointEvent
 import com.usagecontrol.core.rules.EvaluationContext
 import com.usagecontrol.core.rules.LaneInput
 import com.usagecontrol.core.rules.LaneResolver
@@ -36,6 +44,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.ZoneId
 import javax.inject.Inject
 
 /**
@@ -57,6 +66,17 @@ class NotificationCaptureService : NotificationListenerService() {
     @Inject lateinit var laneRepository: LaneRepository
     @Inject lateinit var screenerNotifier: ScreenerNotifier
     @Inject lateinit var mirrorPoster: MirrorPoster
+    @Inject lateinit var batchScheduler: BatchScheduler
+    @Inject lateinit var batchDelivery: BatchDelivery
+
+    /** Screen-off is the batching breakpoint: a due batch lands when the phone is put down. */
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            scope.launch { batchDelivery.onBreakpoint(BreakpointEvent.ScreenOff) }
+        }
+    }
+    private var screenOffRegistered = false
 
     private val errorHandler = CoroutineExceptionHandler { _, e ->
         Log.e(TAG, "capture failed", e)
@@ -73,10 +93,24 @@ class NotificationCaptureService : NotificationListenerService() {
         scope.launch { handleRemoved(sbn, reason) }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        try {
+            ContextCompat.registerReceiver(
+                this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenOffRegistered = true
+        } catch (e: RuntimeException) {
+            Log.w(BATCH_TAG, "screen-off breakpoint not registered; batches land at max-delay", e)
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
         scope.launch { reconcile() }
+        // Alarms are lost on force-stop and update; the listener rebinding is the first chance to re-arm.
+        scope.launch { batchScheduler.rescheduleAll("listener-connected", recomputeTimes = false) }
     }
 
     override fun onListenerDisconnected() {
@@ -93,6 +127,14 @@ class NotificationCaptureService : NotificationListenerService() {
     override fun onDestroy() {
         super.onDestroy()
         if (instance === this) instance = null
+        if (screenOffRegistered) {
+            try {
+                unregisterReceiver(screenOffReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered.
+            }
+            screenOffRegistered = false
+        }
         scope.cancel()
     }
 
@@ -119,13 +161,15 @@ class NotificationCaptureService : NotificationListenerService() {
         val personKey = Route.personKeyOf(built.shortcutId, built.title)
         val resolution = resolveLane(sbn.packageName, laneInput, personKey)
         val entity = if (resolution == null) built else built.copy(laneId = resolution.laneId)
+        // Read before the upsert: an update must not count its own new post time as a recent delivery.
+        val lastShown = if (applyRules && resolution != null) lastShownForSender(sbn.packageName, personKey) else null
         val recordId = notificationDao.upsertByKey(entity)
         val updateCount = notificationDao.getById(recordId)?.updateCount ?: 0
         Log.d(TAG, "posted key=$key id=$recordId updateCount=$updateCount lane=${entity.provisionalLane} laneId=${entity.laneId}")
 
         // Reconcile (applyRules = false) must not cancel what the user can already see.
         val autoDismissed = applyRules && applyDismissRules(sbn, entity, recordId)
-        if (applyRules && !autoDismissed) applyMirrorPolicy(sbn, entity.copy(id = recordId), resolution, personKey)
+        if (applyRules && !autoDismissed) applyMirrorPolicy(sbn, entity.copy(id = recordId), resolution, personKey, lastShown)
         if (resolution != null) maybeScreen(entity, resolution, personKey, interactive = applyRules)
     }
 
@@ -139,6 +183,7 @@ class NotificationCaptureService : NotificationListenerService() {
         entity: NotificationEntity,
         resolution: Resolution?,
         personKey: String?,
+        lastShownForSender: Long?,
     ) {
         val lane = try {
             resolution?.let { laneRepository.getLane(it.laneId) }
@@ -159,6 +204,9 @@ class NotificationCaptureService : NotificationListenerService() {
                     lane.breakthroughsJson, entity.title, entity.text, personKey,
                 ),
                 postTime = sbn.postTime,
+                batchTimes = BatchSchedulePolicy.parseBatchTimes(lane?.batchTimesJson),
+                zone = ZoneId.systemDefault(),
+                lastDeliveredForSenderMillis = lastShownForSender,
             )
         }
         Log.i(MIRROR_TAG, "decision ${decisionName(decision)} reason=${decision.reason} row=${entity.id} pkg=${sbn.packageName} lane=${lane?.id}")
@@ -172,18 +220,72 @@ class NotificationCaptureService : NotificationListenerService() {
                     notificationDao.setMirror(entity.id, oldMirror, MirrorState.NONE.name, null)
                     Log.i(MIRROR_TAG, "cancelled stale mirror id=$oldMirror row=${entity.id}: now ${decision.reason}")
                 }
+                // A held row whose update now passes (breakthrough, re-route) is shown as-is, not batched too.
+                if (previous?.mirrorState == MirrorState.HELD.name) {
+                    notificationDao.setMirror(entity.id, null, MirrorState.NONE.name, null)
+                    Log.i(BATCH_TAG, "released hold row=${entity.id}: now ${decision.reason}")
+                }
             }
             is MirrorDecision.Block -> {
                 notificationDao.setMirror(entity.id, null, MirrorState.BLOCKED.name, null)
                 cancelOriginal(sbn.key)
                 Log.i(MIRROR_TAG, "blocked row=${entity.id} key=${sbn.key}")
             }
-            is MirrorDecision.Mirror -> postMirror(entity, lane ?: return, sbn, decision.silent, decision.decayAtMillis)
-            // Interim until batch holding is wired (S03/T03): keep mirroring Batched lanes silently.
-            is MirrorDecision.Hold -> {
-                val heldLane = lane ?: return
-                postMirror(entity, heldLane, sbn, true, MirrorPolicy.decayAt(sbn.postTime, heldLane.decayMinutes))
+            is MirrorDecision.Mirror -> {
+                if (lane?.policy == LanePolicy.Batched) {
+                    Log.i(BATCH_TAG, "deliver now row=${entity.id} lane=${lane.id} reason=${decision.reason} lastShown=$lastShownForSender")
+                }
+                postMirror(entity, lane ?: return, sbn, decision.silent, decision.decayAtMillis)
             }
+            is MirrorDecision.Hold -> holdForBatch(entity, previous, sbn, decision)
+        }
+    }
+
+    /**
+     * Holds a Batched-lane notification for its next batch: HELD is persisted before the
+     * original is cancelled (so the removal callback keeps the row live), then the lane's
+     * alarm is armed. A failed hold write leaves the original in place.
+     */
+    private suspend fun holdForBatch(
+        entity: NotificationEntity,
+        previous: NotificationEntity?,
+        sbn: StatusBarNotification,
+        decision: MirrorDecision.Hold,
+    ) {
+        val updated = try {
+            notificationDao.setHeld(entity.id, decision.deliverAtMillis)
+        } catch (e: Exception) {
+            Log.w(BATCH_TAG, "hold write failed row=${entity.id}; original left in place", e)
+            return
+        }
+        if (updated == 0) {
+            Log.w(BATCH_TAG, "hold row=${entity.id} not found; original left in place")
+            return
+        }
+        // An update to a row that was mirrored (sender cooldown) replaces that mirror with the hold.
+        val oldMirror = previous?.mirrorId
+        if (oldMirror != null && previous?.mirrorState in MirrorLifecycle.SHOWN_STATES) mirrorPoster.cancel(oldMirror)
+        cancelOriginal(sbn.key)
+        Log.i(
+            BATCH_TAG,
+            "hold row=${entity.id} pkg=${sbn.packageName} lane=${decision.laneId} reason=${decision.reason} " +
+                "deliverAt=${decision.deliverAtMillis}",
+        )
+        try {
+            batchScheduler.ensureScheduled(decision.laneId, "hold")
+        } catch (e: Exception) {
+            Log.w(BATCH_TAG, "alarm scheduling failed lane=${decision.laneId}; listener reconnect/boot re-arms", e)
+        }
+    }
+
+    /** When this sender was last shown (Batched sender cooldown); null when unknown or on error. */
+    private suspend fun lastShownForSender(packageName: String, personKey: String?): Long? {
+        if (personKey.isNullOrEmpty()) return null
+        return try {
+            notificationDao.lastDeliveredAtForSender(packageName, personKey)
+        } catch (e: Exception) {
+            Log.w(BATCH_TAG, "sender cooldown lookup failed pkg=$packageName; holding as usual", e)
+            null
         }
     }
 
@@ -546,6 +648,7 @@ class NotificationCaptureService : NotificationListenerService() {
         private const val TAG = "NotificationCapture"
         private const val LANES_TAG = "Lanes"
         private const val MIRROR_TAG = "Mirror"
+        private const val BATCH_TAG = "Batch"
 
         /** The bound listener, or null while unbound; used by [NotificationActionsImpl]. */
         @Volatile

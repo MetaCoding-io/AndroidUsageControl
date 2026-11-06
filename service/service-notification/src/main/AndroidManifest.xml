@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Batch alarms (BatchScheduler): exact when allowed, else a short inexact window -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
     <application>
         <!-- Screener lane taps (explicit, in-app PendingIntents only) -->
         <receiver
@@ -10,6 +16,26 @@
         <receiver
             android:name="com.usagecontrol.service.notification.MirrorActionReceiver"
             android:exported="false" />
+        <!-- Batched lane alarm (explicit, immutable in-app PendingIntent from BatchScheduler) -->
+        <receiver
+            android:name="com.usagecontrol.service.notification.BatchAlarmReceiver"
+            android:exported="false" />
+        <!-- Batch summary actions: Deliver all / Keep holding -->
+        <receiver
+            android:name="com.usagecontrol.service.notification.BatchActionReceiver"
+            android:exported="false" />
+        <!-- Re-arm batch alarms after clock / time-zone / exact-alarm permission changes and updates
+             (system broadcasts reach non-exported receivers) -->
+        <receiver
+            android:name="com.usagecontrol.service.notification.BatchRescheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

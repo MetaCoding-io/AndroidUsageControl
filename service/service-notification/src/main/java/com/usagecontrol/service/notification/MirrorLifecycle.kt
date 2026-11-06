@@ -12,6 +12,9 @@ object MirrorLifecycle {
     /** Mirror states (MirrorState names) whose Doorman mirror is currently shown. */
     val SHOWN_STATES = setOf("MIRRORED", "RESTORED", "DELIVERED")
 
+    /** Mirror state of a row held for its Batched lane's next batch (original cancelled, no mirror yet). */
+    const val HELD_STATE = "HELD"
+
     /** removalReason recorded on a source row whose mirror decayed. */
     const val REASON_DECAYED = "DECAYED"
 
@@ -22,7 +25,10 @@ object MirrorLifecycle {
 
     /** What to do when a captured (non-Doorman) notification leaves the shade. */
     enum class SourceRemoval {
-        /** Doorman cancelled it to show a mirror instead; the row stays live until the mirror goes. */
+        /**
+         * Doorman cancelled it to show a mirror instead, or to hold it for a Batched lane;
+         * the row stays live until the mirror goes (or the batch is delivered).
+         */
         KEEP_AS_MIRROR,
 
         /** Doorman cancelled it for a Blocked lane: record removal, but not as a user dismissal. */
@@ -34,17 +40,18 @@ object MirrorLifecycle {
 
     fun sourceRemoval(reasonName: String, mirrorState: String?): SourceRemoval = when {
         reasonName !in LISTENER_REASONS -> SourceRemoval.RECORD_REMOVED
-        mirrorState in SHOWN_STATES -> SourceRemoval.KEEP_AS_MIRROR
+        mirrorState in SHOWN_STATES || mirrorState == HELD_STATE -> SourceRemoval.KEEP_AS_MIRROR
         mirrorState == "BLOCKED" -> SourceRemoval.RECORD_BLOCKED
         else -> SourceRemoval.RECORD_REMOVED
     }
 
     /**
      * True for Doorman's own mirror posts (mirrors and lane summaries on a doorman_lane_
-     * channel). The capture service must never capture or re-mirror these (loop guard).
+     * channel, batch summaries on a doorman_batch_ channel). The capture service must never capture or re-mirror these (loop guard).
      */
     fun isOwnMirrorPost(packageName: String, channelId: String?, ownPackage: String): Boolean =
-        packageName == ownPackage && MirrorMapping.isMirrorChannel(channelId)
+        packageName == ownPackage &&
+            (MirrorMapping.isMirrorChannel(channelId) || BatchSummaryMapping.isBatchChannel(channelId))
 
     /**
      * True when the removal of a Doorman mirror should be recorded on its source row:
