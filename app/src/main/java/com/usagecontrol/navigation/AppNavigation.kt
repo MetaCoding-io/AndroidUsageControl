@@ -27,6 +27,7 @@ object AppRoutes {
     const val TOUR = "tour/standalone"
     const val APP_PROFILE = "apps/{packageName}"
     const val LANE_EDITOR = "lanes/{laneId}"
+    const val ARCHIVE = "archive"
 
     /** Package names are [A-Za-z0-9_.], but encode anyway so a bad value can't break the route. */
     fun appProfile(packageName: String): String = "apps/${Uri.encode(packageName)}"

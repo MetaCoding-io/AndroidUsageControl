@@ -296,6 +296,40 @@ interface NotificationDao {
     """)
     fun unroutedFlow(since: Long, ownPackage: String, limit: Int = 500): Flow<List<UnroutedRow>>
 
+    // -- Archive (R016) --
+
+    /**
+     * Archived rows (left the shade, or dismissed/auto-dismissed/archived by the user), most
+     * recently removed first. [query] is one search term matched with LIKE on title, text and
+     * app name (NULL = any); callers refine multi-term queries with ArchiveFilter. NULL
+     * [laneId] / [packageName] mean any. Group summaries and ongoing rows are excluded.
+     */
+    @Query("""
+        SELECT * FROM notifications
+        WHERE (removedAt IS NOT NULL OR userAction IN ('DISMISSED', 'AUTO_DISMISSED', 'ARCHIVED'))
+        AND isGroupSummary = 0 AND isOngoing = 0
+        AND (:laneId IS NULL OR laneId = :laneId)
+        AND (:packageName IS NULL OR packageName = :packageName)
+        AND (:query IS NULL OR title LIKE '%' || :query || '%' OR text LIKE '%' || :query || '%'
+            OR appName LIKE '%' || :query || '%')
+        ORDER BY COALESCE(removedAt, actionTimestamp, timestamp) DESC
+        LIMIT :limit
+    """)
+    fun archiveFlow(query: String?, laneId: Long?, packageName: String?, limit: Int = 500): Flow<List<NotificationEntity>>
+
+    /** Apps that have archived rows, for the Archive app filter. */
+    @Query("""
+        SELECT packageName, MAX(appName) AS appName FROM notifications
+        WHERE (removedAt IS NOT NULL OR userAction IN ('DISMISSED', 'AUTO_DISMISSED', 'ARCHIVED'))
+        AND isGroupSummary = 0 AND isOngoing = 0
+        GROUP BY packageName
+        ORDER BY MAX(appName) COLLATE NOCASE
+    """)
+    fun archivedAppsFlow(): Flow<List<AppInfo>>
+
+    @Query("SELECT * FROM notifications WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<NotificationEntity>
+
     // -- Mirrors (R014, D011) --
 
     /** Record the mirror outcome for a row: posted mirror id (NULL when blocked), state and decay time. */

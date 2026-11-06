@@ -76,7 +76,7 @@ import java.util.Calendar
 
 /** The daily Now stream: hero count, context strip, search, time sections and recently dismissed. */
 @Composable
-fun NowScreen(viewModel: NowViewModel = hiltViewModel()) {
+fun NowScreen(onOpenArchive: () -> Unit = {}, viewModel: NowViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -119,6 +119,7 @@ fun NowScreen(viewModel: NowViewModel = hiltViewModel()) {
             state = state,
             onQueryChange = viewModel::setQuery,
             onDeliverBatch = viewModel::deliverBatch,
+            onOpenArchive = onOpenArchive,
             rowActions = RowActions(
                 onOpen = viewModel::open,
                 onArchive = viewModel::archive,
@@ -157,6 +158,7 @@ private fun NowContent(
     state: NowUiState,
     onQueryChange: (String) -> Unit,
     onDeliverBatch: (Long) -> Unit,
+    onOpenArchive: () -> Unit,
     rowActions: RowActions,
 ) {
     var expandedBundles by remember { mutableStateOf(emptySet<String>()) }
@@ -260,6 +262,16 @@ private fun NowContent(
                         }
                     }
                 }
+            }
+        }
+
+        item(key = "archive_link") {
+            TextButton(
+                onClick = onOpenArchive,
+                modifier = Modifier.padding(horizontal = 4.dp).testTag("now_open_archive"),
+            ) {
+                Icon(Icons.Default.Archive, contentDescription = null)
+                Text("Browse archive", modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

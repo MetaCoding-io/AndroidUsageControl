@@ -33,6 +33,7 @@ import com.usagecontrol.feature.lockcontrol.LockControlScreen
 import com.usagecontrol.feature.lockcontrol.modes.ModesScreen
 import com.usagecontrol.feature.notifications.NowScreen
 import com.usagecontrol.feature.notifications.apps.AppProfileScreen
+import com.usagecontrol.feature.notifications.archive.ArchiveScreen
 import com.usagecontrol.feature.notifications.apps.AppsScreen
 import com.usagecontrol.feature.notifications.lanes.LaneEditorScreen
 import com.usagecontrol.feature.notifications.screener.ScreenerSheet
@@ -216,7 +217,12 @@ fun UsageControlAppContent(
 
             // Main app nested graph -- startDestination is the Now tab
             navigation(startDestination = AppScreen.NOW.route, route = "main") {
-                composable(AppScreen.NOW.route) { NowScreen() }
+                composable(AppScreen.NOW.route) {
+                    NowScreen(onOpenArchive = { navController.navigate(AppRoutes.ARCHIVE) { launchSingleTop = true } })
+                }
+                composable(AppRoutes.ARCHIVE) {
+                    ArchiveScreen(onNavigateBack = { navController.popBackStack() })
+                }
                 composable(AppScreen.APPS.route) {
                     AppsScreen(
                         onOpenApp = { pkg -> navController.navigate(AppRoutes.appProfile(pkg)) },
