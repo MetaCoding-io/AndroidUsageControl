@@ -2,8 +2,13 @@ package com.usagecontrol.feature.notifications.lanes
 
 import com.usagecontrol.core.model.Lane
 import com.usagecontrol.core.model.LanePolicy
+import com.usagecontrol.core.rules.BatchSchedulePolicy
+import java.time.LocalTime
 
-/** Editable lane fields; [breakthroughs] are people or keywords that bypass the lane policy. */
+/**
+ * Editable lane fields; [breakthroughs] are people or keywords that bypass the lane policy.
+ * [batchTimes] are the Batched lane's local delivery times (empty = policy defaults).
+ */
 data class LaneDraft(
     val id: Long = 0,
     val name: String = "",
@@ -12,6 +17,7 @@ data class LaneDraft(
     val decayMinutes: Int = 180,
     val sound: String = "",
     val breakthroughs: List<String> = emptyList(),
+    val batchTimes: List<LocalTime> = emptyList(),
     val isDefault: Boolean = false,
     val sortOrder: Int = 0,
 )
@@ -32,6 +38,7 @@ object LaneEditorLogic {
         decayMinutes = lane.decayMinutes,
         sound = lane.sound.orEmpty(),
         breakthroughs = decodeBreakthroughs(lane.breakthroughsJson),
+        batchTimes = BatchSchedulePolicy.parseBatchTimes(lane.batchTimesJson),
         isDefault = lane.isDefault,
         sortOrder = lane.sortOrder,
     )
@@ -44,6 +51,8 @@ object LaneEditorLogic {
         decayMinutes = draft.decayMinutes,
         sound = draft.sound.trim().ifEmpty { null },
         breakthroughsJson = encodeBreakthroughs(draft.breakthroughs),
+        // Kept for every policy so switching a lane away from Batched and back restores its times.
+        batchTimesJson = BatchSchedulePolicy.toJson(draft.batchTimes),
         isDefault = draft.isDefault,
         sortOrder = draft.sortOrder,
     )
@@ -60,6 +69,44 @@ object LaneEditorLogic {
             else -> null
         }
     }
+
+    /** Most batch times one lane may have. */
+    const val MAX_BATCH_TIMES = 12
+
+    /** Outcome of [addBatchTime]: the new sorted list, or an error for the editor. */
+    sealed interface BatchTimeEdit {
+        data class Added(val times: List<LocalTime>) : BatchTimeEdit
+        data class Rejected(val error: String) : BatchTimeEdit
+    }
+
+    /**
+     * Adds [text] to [times]: "HH:mm", "H:mm", or bare digits "930"/"1230" (number keyboards
+     * often have no colon). Rejects invalid, duplicate or excess entries.
+     */
+    fun addBatchTime(times: List<LocalTime>, text: String): BatchTimeEdit {
+        val raw = text.trim()
+        val normalized = if (raw.length in 3..4 && raw.all { it.isDigit() }) "${raw.dropLast(2)}:${raw.takeLast(2)}" else raw
+        val time = BatchSchedulePolicy.parseTime(normalized)
+            ?: return BatchTimeEdit.Rejected("Use 24-hour HH:mm, e.g. 12:30")
+        return when {
+            time in times -> BatchTimeEdit.Rejected("${BatchSchedulePolicy.formatTime(time)} is already a batch time")
+            times.size >= MAX_BATCH_TIMES -> BatchTimeEdit.Rejected("At most $MAX_BATCH_TIMES batch times")
+            else -> BatchTimeEdit.Added((times + time).sorted())
+        }
+    }
+
+    fun removeBatchTime(times: List<LocalTime>, time: LocalTime): List<LocalTime> = times - time
+
+    /** True when saving [draft] changes when (or whether) [before] holds and delivers. */
+    fun scheduleChanged(before: Lane?, draft: LaneDraft): Boolean {
+        if (before == null) return false
+        return before.policy != draft.policy ||
+            BatchSchedulePolicy.parseBatchTimes(before.batchTimesJson) != draft.batchTimes.distinct().sorted()
+    }
+
+    /** "09:00, 12:30, 18:00" for the hint shown when a Batched lane has no times of its own. */
+    fun defaultBatchTimesLabel(): String =
+        BatchSchedulePolicy.DEFAULT_BATCH_TIMES.joinToString(", ") { BatchSchedulePolicy.formatTime(it) }
 
     /** New lanes go after every existing lane. */
     fun nextSortOrder(lanes: List<Lane>): Int = (lanes.maxOfOrNull { it.sortOrder } ?: -1) + 1

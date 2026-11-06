@@ -2,7 +2,9 @@ package com.usagecontrol.feature.notifications.lanes
 
 import com.usagecontrol.core.model.DefaultLanes
 import com.usagecontrol.core.model.LanePolicy
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,5 +83,64 @@ class LaneEditorLogicTest {
         assertEquals("3 h", LaneEditorLogic.formatDecay(180))
         assertEquals("1 d", LaneEditorLogic.formatDecay(1440))
         assertEquals("45 min", LaneEditorLogic.formatDecay(45))
+    }
+
+    // -- batch times --
+
+    private fun t(h: Int, m: Int) = LocalTime.of(h, m)
+
+    private fun added(times: List<LocalTime>, text: String): List<LocalTime> =
+        (LaneEditorLogic.addBatchTime(times, text) as LaneEditorLogic.BatchTimeEdit.Added).times
+
+    private fun rejected(times: List<LocalTime>, text: String): String =
+        (LaneEditorLogic.addBatchTime(times, text) as LaneEditorLogic.BatchTimeEdit.Rejected).error
+
+    @Test
+    fun `batch times round-trip through the lane and keep the seeded default`() {
+        val lane = DefaultLanes.all.first { it.id == DefaultLanes.BATCHED_ID }
+        val draft = LaneEditorLogic.fromLane(lane)
+        assertEquals(listOf(t(9, 0), t(12, 30), t(18, 0)), draft.batchTimes)
+        // Saving an unrelated edit must not wipe the lane's batch times.
+        assertEquals(DefaultLanes.BATCHED_TIMES_JSON, LaneEditorLogic.toLane(draft.copy(name = "Later")).batchTimesJson)
+    }
+
+    @Test
+    fun `adding batch times sorts and accepts colon-less digits`() {
+        assertEquals(listOf(t(9, 30), t(12, 30)), added(listOf(t(12, 30)), "9:30"))
+        assertEquals(listOf(t(9, 30)), added(emptyList(), "930"))
+        assertEquals(listOf(t(12, 30)), added(emptyList(), " 1230 "))
+        assertEquals(listOf(t(0, 0)), added(emptyList(), "00:00"))
+    }
+
+    @Test
+    fun `invalid, duplicate and excess batch times are rejected`() {
+        assertTrue(rejected(emptyList(), "").contains("HH:mm"))
+        assertTrue(rejected(emptyList(), "25:00").contains("HH:mm"))
+        assertTrue(rejected(emptyList(), "12:60").contains("HH:mm"))
+        assertTrue(rejected(emptyList(), "noon").contains("HH:mm"))
+        assertTrue(rejected(emptyList(), "12").contains("HH:mm"))
+        assertTrue(rejected(listOf(t(12, 30)), "1230").contains("already"))
+        val full = (0 until LaneEditorLogic.MAX_BATCH_TIMES).map { t(it, 0) }
+        assertTrue(rejected(full, "23:00").contains("At most"))
+    }
+
+    @Test
+    fun `removing a batch time and an empty list saving as defaults`() {
+        assertEquals(listOf(t(9, 0)), LaneEditorLogic.removeBatchTime(listOf(t(9, 0), t(18, 0)), t(18, 0)))
+        assertEquals(listOf(t(9, 0)), LaneEditorLogic.removeBatchTime(listOf(t(9, 0)), t(7, 0)))
+        val draft = LaneDraft(name = "B", colorArgb = 0, batchTimes = emptyList())
+        assertEquals("[]", LaneEditorLogic.toLane(draft).batchTimesJson)
+        assertTrue(LaneEditorLogic.defaultBatchTimesLabel().contains("12:30"))
+    }
+
+    @Test
+    fun `schedule change detects policy and time edits only`() {
+        val lane = DefaultLanes.all.first { it.id == DefaultLanes.BATCHED_ID }
+        val draft = LaneEditorLogic.fromLane(lane)
+        assertFalse(LaneEditorLogic.scheduleChanged(lane, draft.copy(name = "Renamed", decayMinutes = 60)))
+        assertTrue(LaneEditorLogic.scheduleChanged(lane, draft.copy(batchTimes = listOf(t(10, 0)))))
+        assertTrue(LaneEditorLogic.scheduleChanged(lane, draft.copy(policy = LanePolicy.Quiet)))
+        // A new lane has nothing held yet.
+        assertFalse(LaneEditorLogic.scheduleChanged(null, draft))
     }
 }

@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.usagecontrol.core.common.MirrorActions
 import com.usagecontrol.core.database.LaneRepository
 import com.usagecontrol.core.model.Lane
 import com.usagecontrol.core.ui.theme.DarkLaneColors
@@ -17,12 +18,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalTime
 import javax.inject.Inject
 
 data class LaneEditorUiState(
     val loading: Boolean = true,
     val draft: LaneDraft = LaneDraft(colorArgb = LaneEditorViewModel.palette.first()),
     val breakthroughsText: String = "",
+    /** The batch time being typed before Add. */
+    val batchTimeText: String = "",
     val error: String? = null,
     val saving: Boolean = false,
     val notFound: Boolean = false,
@@ -35,6 +39,7 @@ data class LaneEditorUiState(
 class LaneEditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val laneRepository: LaneRepository,
+    private val mirrorActions: MirrorActions,
 ) : ViewModel() {
 
     private val laneId: Long = savedStateHandle.get<Long>("laneId") ?: 0L
@@ -82,6 +87,24 @@ class LaneEditorViewModel @Inject constructor(
         }
     }
 
+    fun setBatchTimeText(text: String) {
+        _uiState.update { it.copy(batchTimeText = text, error = null) }
+    }
+
+    fun addBatchTime() {
+        _uiState.update { state ->
+            when (val edit = LaneEditorLogic.addBatchTime(state.draft.batchTimes, state.batchTimeText)) {
+                is LaneEditorLogic.BatchTimeEdit.Added ->
+                    state.copy(draft = state.draft.copy(batchTimes = edit.times), batchTimeText = "", error = null)
+                is LaneEditorLogic.BatchTimeEdit.Rejected -> state.copy(error = edit.error)
+            }
+        }
+    }
+
+    fun removeBatchTime(time: LocalTime) {
+        update { it.copy(batchTimes = LaneEditorLogic.removeBatchTime(it.batchTimes, time)) }
+    }
+
     fun save() {
         val state = _uiState.value
         if (state.saving || state.loading) return
@@ -93,8 +116,18 @@ class LaneEditorViewModel @Inject constructor(
         _uiState.update { it.copy(saving = true) }
         viewModelScope.launch {
             try {
-                val id = laneRepository.saveLane(LaneEditorLogic.toLane(state.draft))
-                Log.i(TAG, "lane saved id=$id name=${state.draft.name.trim()} policy=${state.draft.policy} decay=${state.draft.decayMinutes}")
+                val lane = LaneEditorLogic.toLane(state.draft)
+                val id = laneRepository.saveLane(lane)
+                Log.i(TAG, "lane saved id=$id name=${lane.name} policy=${lane.policy} decay=${lane.decayMinutes} batchTimes=${lane.batchTimesJson}")
+                val before = lanes.firstOrNull { it.id == state.draft.id }
+                if (LaneEditorLogic.scheduleChanged(before, state.draft)) {
+                    // The lane is saved either way; held rows re-point on the next alarm or reconnect.
+                    try {
+                        mirrorActions.onLaneScheduleChanged(id)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "lane $id: batch reschedule failed", e)
+                    }
+                }
                 _done.send("Lane saved")
             } catch (e: Exception) {
                 Log.e(TAG, "lane save failed id=${state.draft.id}", e)

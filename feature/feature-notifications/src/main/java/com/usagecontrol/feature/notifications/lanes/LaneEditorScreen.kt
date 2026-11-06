@@ -10,15 +10,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -27,20 +31,24 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.usagecontrol.core.model.LanePolicy
+import com.usagecontrol.core.rules.BatchSchedulePolicy
 import com.usagecontrol.core.ui.component.LoadingScreen
 import com.usagecontrol.core.ui.component.SectionHeader
 
-/** Edits a lane's name, colour, policy, decay, sound and breakthroughs (R014). */
+/** Edits a lane's name, colour, policy, batch times, decay, sound and breakthroughs (R014). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LaneEditorScreen(
@@ -140,6 +148,10 @@ private fun EditorForm(state: LaneEditorUiState, viewModel: LaneEditorViewModel)
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 
+        if (draft.policy == LanePolicy.Batched) {
+            BatchTimesEditor(state, viewModel)
+        }
+
         SectionHeader(title = "Decay", meta = LaneEditorLogic.formatDecay(draft.decayMinutes))
         FlowRow(
             modifier = Modifier.padding(horizontal = 16.dp).testTag("lane_editor_decay"),
@@ -193,6 +205,56 @@ private fun EditorForm(state: LaneEditorUiState, viewModel: LaneEditorViewModel)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BatchTimesEditor(state: LaneEditorUiState, viewModel: LaneEditorViewModel) {
+    val times = state.draft.batchTimes
+    SectionHeader(title = "Batch times", meta = if (times.isEmpty()) "default" else times.size.toString())
+    if (times.isEmpty()) {
+        Text(
+            "Using the defaults: ${LaneEditorLogic.defaultBatchTimesLabel()}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    } else {
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 16.dp).testTag("lane_editor_batch_times"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            times.forEach { time ->
+                val label = BatchSchedulePolicy.formatTime(time)
+                InputChip(
+                    selected = false,
+                    onClick = { viewModel.removeBatchTime(time) },
+                    label = { Text(label) },
+                    trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Remove $label") },
+                    modifier = Modifier.testTag("lane_editor_batch_time_$label"),
+                )
+            }
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = state.batchTimeText,
+            onValueChange = { v -> viewModel.setBatchTimeText(v.take(5)) },
+            label = { Text("Add time (HH:mm)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { viewModel.addBatchTime() }),
+            modifier = Modifier.weight(1f).testTag("lane_editor_batch_time_input"),
+        )
+        TextButton(
+            onClick = viewModel::addBatchTime,
+            enabled = state.batchTimeText.isNotBlank(),
+            modifier = Modifier.testTag("lane_editor_batch_time_add"),
+        ) { Text("Add") }
     }
 }
 

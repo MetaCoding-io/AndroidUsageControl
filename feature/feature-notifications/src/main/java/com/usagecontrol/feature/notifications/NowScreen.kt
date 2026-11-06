@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -67,6 +71,7 @@ import com.usagecontrol.core.ui.component.HeroCount
 import com.usagecontrol.core.ui.component.NotificationRow
 import com.usagecontrol.core.ui.component.SectionHeader
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 import java.util.Calendar
 
 /** The daily Now stream: hero count, context strip, search, time sections and recently dismissed. */
@@ -113,6 +118,7 @@ fun NowScreen(viewModel: NowViewModel = hiltViewModel()) {
         NowContent(
             state = state,
             onQueryChange = viewModel::setQuery,
+            onDeliverBatch = viewModel::deliverBatch,
             rowActions = RowActions(
                 onOpen = viewModel::open,
                 onArchive = viewModel::archive,
@@ -147,7 +153,12 @@ internal class RowActions(
 )
 
 @Composable
-private fun NowContent(state: NowUiState, onQueryChange: (String) -> Unit, rowActions: RowActions) {
+private fun NowContent(
+    state: NowUiState,
+    onQueryChange: (String) -> Unit,
+    onDeliverBatch: (Long) -> Unit,
+    rowActions: RowActions,
+) {
     var expandedBundles by remember { mutableStateOf(emptySet<String>()) }
     var dismissedExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -159,12 +170,22 @@ private fun NowContent(state: NowUiState, onQueryChange: (String) -> Unit, rowAc
         item(key = "hero") {
             HeroCount(
                 value = state.heroCount.toString(),
-                label = "interruptions today",
+                label = heroLabel(state.heldCount),
                 modifier = Modifier.testTag("now_hero"),
             )
         }
         item(key = "context") {
             NowContextStrip(state.context)
+        }
+        state.nextBatch?.let { batch ->
+            item(key = "next_batch") {
+                NextBatchCard(
+                    batch = batch,
+                    now = state.now,
+                    delivering = state.delivering == batch.laneId,
+                    onDeliver = { onDeliverBatch(batch.laneId) },
+                )
+            }
         }
         item(key = "search") {
             SearchField(query = state.query, onQueryChange = onQueryChange)
@@ -397,6 +418,50 @@ private fun NowContextStrip(context: NowContextUi) {
         active = context.listenerGranted,
         modifier = Modifier.padding(horizontal = 12.dp).testTag("now_context"),
     )
+}
+
+/** When the soonest Batched lane lands, how much it holds, and Deliver now. */
+@Composable
+private fun NextBatchCard(batch: NextBatchUi, now: Long, delivering: Boolean, onDeliver: () -> Unit) {
+    val zone = remember { ZoneId.systemDefault() }
+    val laneColor = Color(batch.colorArgb)
+    OutlinedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("now_next_batch")) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(laneColor))
+            Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    text = "Next batch · ${batch.laneName}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = formatBatchTime(batch.atMillis, now, zone),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = laneColor,
+                    modifier = Modifier.testTag("now_next_batch_time"),
+                )
+                Text(
+                    text = when (batch.heldCount) {
+                        0 -> "Nothing held"
+                        1 -> "1 notification held"
+                        else -> "${batch.heldCount} notifications held"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("now_next_batch_count"),
+                )
+            }
+            if (batch.heldCount > 0) {
+                TextButton(
+                    onClick = onDeliver,
+                    enabled = !delivering,
+                    modifier = Modifier.testTag("now_next_batch_deliver"),
+                ) { Text("Deliver now") }
+            }
+        }
+    }
 }
 
 @Composable

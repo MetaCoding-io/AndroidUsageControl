@@ -7,6 +7,7 @@ import com.usagecontrol.core.common.MirrorActions.RestoreResult
 import com.usagecontrol.core.database.LaneRepository
 import com.usagecontrol.core.database.dao.NotificationDao
 import com.usagecontrol.core.database.entity.MirrorState
+import com.usagecontrol.core.model.LanePolicy
 import com.usagecontrol.core.model.NotificationAction
 import com.usagecontrol.core.rules.MirrorPolicy
 import dagger.Binds
@@ -26,6 +27,8 @@ class MirrorActionsImpl @Inject constructor(
     private val notificationDao: NotificationDao,
     private val laneRepository: LaneRepository,
     private val mirrorPoster: MirrorPoster,
+    private val batchDelivery: BatchDelivery,
+    private val batchScheduler: BatchScheduler,
 ) : MirrorActions {
 
     override suspend fun restore(recordId: Long): RestoreResult = withContext(Dispatchers.IO) {
@@ -52,8 +55,27 @@ class MirrorActionsImpl @Inject constructor(
         RestoreResult.RESTORED
     }
 
+    override suspend fun deliverHeld(laneId: Long): Int {
+        val delivered = batchDelivery.deliverAll(laneId, reason = "deliver-now")
+        Log.i(BATCH_TAG, "action deliver-now lane=$laneId delivered=$delivered (from Now)")
+        return delivered
+    }
+
+    override suspend fun onLaneScheduleChanged(laneId: Long) {
+        val lane = laneRepository.getLane(laneId)
+        if (lane != null && lane.policy != LanePolicy.Batched) {
+            // Nothing should wait for a batch that no longer exists.
+            val delivered = batchDelivery.deliverAll(laneId, reason = "lane-not-batched")
+            Log.i(BATCH_TAG, "lane edited lane=$laneId policy=${lane.policy}: delivered held=$delivered")
+            return
+        }
+        val armed = batchScheduler.rescheduleAll("lane-edited:$laneId", recomputeTimes = true)
+        Log.i(BATCH_TAG, "lane edited lane=$laneId times=${lane?.batchTimesJson}: lanes armed=$armed")
+    }
+
     private companion object {
         const val TAG = "Mirror"
+        const val BATCH_TAG = "Batch"
     }
 }
 

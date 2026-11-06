@@ -23,4 +23,17 @@ interface MirrorActions {
 
     /** Re-posts an archived or dismissed history row as a Doorman mirror (mirrorState RESTORED). */
     suspend fun restore(recordId: Long): RestoreResult
+
+    /**
+     * Deliver now: posts a Batched lane's held rows as Doorman mirrors right away (S03).
+     * Returns how many were delivered; rows whose mirror cannot be posted stay held.
+     */
+    suspend fun deliverHeld(laneId: Long): Int
+
+    /**
+     * Re-points [laneId]'s held rows after its batch times or policy changed: rows not yet due
+     * move to the new next batch and alarms are re-armed; a lane that stopped batching
+     * delivers its held rows immediately.
+     */
+    suspend fun onLaneScheduleChanged(laneId: Long)
 }

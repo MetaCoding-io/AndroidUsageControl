@@ -1,11 +1,16 @@
 package com.usagecontrol.feature.notifications
 
+import com.usagecontrol.core.database.dao.LaneHeldCountRow
+import com.usagecontrol.core.model.DefaultLanes
+import com.usagecontrol.core.model.LanePolicy
 import com.usagecontrol.core.model.NotificationRecord
 import com.usagecontrol.core.model.ProvisionalLane
 import com.usagecontrol.core.ui.theme.Lane
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -301,5 +306,80 @@ class NowStreamTest {
     @Test(expected = IllegalArgumentException::class)
     fun snoozeDurationUntil_negativeMinute_throws() {
         snoozeDurationUntil(9, -1, now, zone)
+    }
+
+    // -- nextBatch / formatBatchTime / heroLabel --
+
+    private val batched = DefaultLanes.all.first { it.id == DefaultLanes.BATCHED_ID }
+    private val evening = batched.copy(id = 10, name = "Evening", batchTimesJson = "[\"21:00\"]", sortOrder = 7)
+
+    @Test
+    fun nextBatch_nothingHeld_showsDefaultBatchedLaneNextTime() {
+        val ui = nextBatch(emptyList(), DefaultLanes.all, now, zone)!!
+        assertEquals(DefaultLanes.BATCHED_ID, ui.laneId)
+        assertEquals(at(2026, 11, 4, 18, 0), ui.atMillis)
+        assertEquals(0, ui.heldCount)
+        assertFalse(ui.due)
+        assertEquals(batched.colorArgb, ui.colorArgb)
+    }
+
+    @Test
+    fun nextBatch_noBatchedLaneAndNothingHeld_isNull() {
+        val lanes = DefaultLanes.all.filter { it.policy != LanePolicy.Batched }
+        assertNull(nextBatch(emptyList(), lanes, now, zone))
+    }
+
+    @Test
+    fun nextBatch_heldLaneBeatsEarlierEmptyLane_andUsesHeldUntil() {
+        val heldUntil = at(2026, 11, 4, 21, 0)
+        val ui = nextBatch(listOf(LaneHeldCountRow(evening.id, 4, heldUntil)), DefaultLanes.all + evening, now, zone)!!
+        assertEquals(evening.id, ui.laneId)
+        assertEquals(heldUntil, ui.atMillis)
+        assertEquals(4, ui.heldCount)
+    }
+
+    @Test
+    fun nextBatch_twoHeldLanes_picksEarliest() {
+        val held = listOf(
+            LaneHeldCountRow(evening.id, 2, at(2026, 11, 4, 21, 0)),
+            LaneHeldCountRow(batched.id, 5, at(2026, 11, 4, 18, 0)),
+        )
+        assertEquals(batched.id, nextBatch(held, DefaultLanes.all + evening, now, zone)!!.laneId)
+    }
+
+    @Test
+    fun nextBatch_passedHeldUntil_isDue() {
+        val ui = nextBatch(listOf(LaneHeldCountRow(batched.id, 1, now - 60_000)), DefaultLanes.all, now, zone)!!
+        assertTrue(ui.due)
+    }
+
+    @Test
+    fun nextBatch_nullHeldUntil_fallsBackToLaneSchedule() {
+        val ui = nextBatch(listOf(LaneHeldCountRow(evening.id, 1, null)), DefaultLanes.all + evening, now, zone)!!
+        assertEquals(at(2026, 11, 4, 21, 0), ui.atMillis)
+    }
+
+    @Test
+    fun nextBatch_heldRowsForDeletedLaneOrZeroCount_areSkipped() {
+        val held = listOf(LaneHeldCountRow(99, 3, now + 1000), LaneHeldCountRow(evening.id, 0, now + 1000))
+        val ui = nextBatch(held, DefaultLanes.all + evening, now, zone)!!
+        // Falls back to the soonest empty Batched lane.
+        assertEquals(batched.id, ui.laneId)
+        assertEquals(0, ui.heldCount)
+    }
+
+    @Test
+    fun formatBatchTime_todayTomorrowLaterAndDue() {
+        assertEquals("18:00", formatBatchTime(at(2026, 11, 4, 18, 0), now, zone))
+        assertEquals("Tomorrow 09:00", formatBatchTime(at(2026, 11, 5, 9, 0), now, zone))
+        assertEquals("Fri 12:30", formatBatchTime(at(2026, 11, 6, 12, 30), now, zone))
+        assertEquals("Due now", formatBatchTime(now, now, zone))
+        assertEquals("Due now", formatBatchTime(now - 1, now, zone))
+    }
+
+    @Test
+    fun heroLabel_mentionsHeldOnlyWhenPositive() {
+        assertEquals("interruptions today", heroLabel(0))
+        assertEquals("interruptions today · 3 held", heroLabel(3))
     }
 }

@@ -1,12 +1,18 @@
 package com.usagecontrol.feature.notifications
 
+import com.usagecontrol.core.database.dao.LaneHeldCountRow
+import com.usagecontrol.core.model.Lane as UserLane
+import com.usagecontrol.core.model.LanePolicy
 import com.usagecontrol.core.model.NotificationRecord
 import com.usagecontrol.core.model.ProvisionalLane
+import com.usagecontrol.core.rules.BatchSchedulePolicy
 import com.usagecontrol.core.ui.theme.Lane
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.format.TextStyle
+import java.util.Locale
 
 /*
  * Pure grouping logic for the Now stream: lane mapping, time sections, bundles and search.
@@ -164,3 +170,66 @@ fun snoozeDurationUntil(hour: Int, minute: Int, now: Long, zone: ZoneId): Long {
     }
     return target.toInstant().toEpochMilli() - now
 }
+
+/**
+ * The Now "Next batch" card: the Batched lane whose held rows land soonest. [heldCount] is 0
+ * when nothing is held (the card then only shows when the next batch is). [due] means the
+ * batch time has passed and delivery is waiting for a breakpoint (screen off, max delay).
+ */
+data class NextBatchUi(
+    val laneId: Long,
+    val laneName: String,
+    val colorArgb: Int,
+    val atMillis: Long,
+    val heldCount: Int,
+    val due: Boolean,
+)
+
+/**
+ * Picks the [NextBatchUi] from per-lane [held] counts and the user's [lanes]. A lane with held
+ * rows lands at its earliest heldUntil (what the alarm is armed for), falling back to the
+ * lane's next batch time when heldUntil is missing. Lanes with held rows win over empty
+ * Batched lanes; ties go to the earlier time, then the lower sort order. Held rows whose lane
+ * no longer exists are skipped (the alarm delivers them). Null when there is no Batched lane
+ * and nothing held.
+ */
+fun nextBatch(
+    held: List<LaneHeldCountRow>,
+    lanes: List<UserLane>,
+    now: Long,
+    zone: ZoneId,
+): NextBatchUi? {
+    val byId = lanes.associateBy { it.id }
+    val heldByLane = held.filter { it.count > 0 }.associateBy { it.laneId }
+    fun scheduled(lane: UserLane): Long =
+        BatchSchedulePolicy.nextBatchAtMillis(BatchSchedulePolicy.parseBatchTimes(lane.batchTimesJson), now, zone)
+
+    val withHeld = heldByLane.values.mapNotNull { row ->
+        val lane = byId[row.laneId] ?: return@mapNotNull null
+        val at = row.nextHeldUntil ?: scheduled(lane)
+        NextBatchUi(lane.id, lane.name, lane.colorArgb, at, row.count, due = at <= now) to lane.sortOrder
+    }
+    val candidates = withHeld.ifEmpty {
+        lanes.filter { it.policy == LanePolicy.Batched }.map { lane ->
+            NextBatchUi(lane.id, lane.name, lane.colorArgb, scheduled(lane), heldCount = 0, due = false) to lane.sortOrder
+        }
+    }
+    return candidates.minWithOrNull(compareBy<Pair<NextBatchUi, Int>>({ it.first.atMillis }, { it.second }))?.first
+}
+
+/** "12:30", "Tomorrow 09:00", "Mon 09:00" (further out) or "Due now" for a passed batch time. */
+fun formatBatchTime(atMillis: Long, now: Long, zone: ZoneId): String {
+    if (atMillis <= now) return "Due now"
+    val at = Instant.ofEpochMilli(atMillis).atZone(zone)
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val time = BatchSchedulePolicy.formatTime(at.toLocalTime())
+    return when (at.toLocalDate()) {
+        today -> time
+        today.plusDays(1) -> "Tomorrow $time"
+        else -> "${at.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)} $time"
+    }
+}
+
+/** Hero label: today's interruptions, plus how many are being held for a batch. */
+fun heroLabel(heldCount: Int): String =
+    if (heldCount > 0) "interruptions today · $heldCount held" else "interruptions today"

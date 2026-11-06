@@ -7,10 +7,13 @@ import com.usagecontrol.core.common.MirrorActions
 import com.usagecontrol.core.common.NotificationActions
 import com.usagecontrol.core.common.NotificationActions.OpenResult
 import com.usagecontrol.core.common.PermissionChecker
+import com.usagecontrol.core.database.LaneRepository
 import com.usagecontrol.core.database.dao.ContextSnapshotDao
+import com.usagecontrol.core.database.dao.LaneHeldCountRow
 import com.usagecontrol.core.database.dao.NotificationDao
 import com.usagecontrol.core.database.toModel
 import com.usagecontrol.core.model.ContextSnapshot
+import com.usagecontrol.core.model.Lane
 import com.usagecontrol.core.model.NotificationAction
 import com.usagecontrol.core.model.NotificationRecord
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -54,6 +57,11 @@ data class NowUiState(
     val loading: Boolean = true,
     val query: String = "",
     val heroCount: Int = 0,
+    /** Rows held for a batch across every lane (hero). */
+    val heldCount: Int = 0,
+    val nextBatch: NextBatchUi? = null,
+    /** Lane id whose Deliver now is in flight, so the button can't double-fire. */
+    val delivering: Long? = null,
     val sections: List<NowSectionUi> = emptyList(),
     val recentlyDismissed: List<NotificationRecord> = emptyList(),
     val context: NowContextUi = NowContextUi(null, null, 0, listenerGranted = true),
@@ -78,6 +86,7 @@ class NowViewModel @Inject constructor(
     private val permissionChecker: PermissionChecker,
     private val notificationActions: NotificationActions,
     private val mirrorActions: MirrorActions,
+    private val laneRepository: LaneRepository,
 ) : ViewModel() {
 
     private val zone: ZoneId = ZoneId.systemDefault()
@@ -120,6 +129,18 @@ class NowViewModel @Inject constructor(
         emit(0)
     }
 
+    private val batches = combine(
+        notificationDao.heldCountFlow(),
+        notificationDao.heldCountByLaneFlow(),
+        laneRepository.lanes,
+        ::BatchData,
+    ).catch { e ->
+        Log.e(TAG, "held batch flows failed", e)
+        emit(BatchData(0, emptyList(), emptyList()))
+    }
+
+    private val delivering = MutableStateFlow<Long?>(null)
+
     private val latestContext = clock.map {
         try {
             contextSnapshotDao.getLatest()?.toModel()
@@ -129,12 +150,16 @@ class NowViewModel @Inject constructor(
         }
     }.distinctUntilChanged()
 
-    private val data = combine(stream, dismissed, heroCount, latestContext, ::NowData)
+    private val data = combine(stream, dismissed, heroCount, latestContext, batches, ::NowData)
 
-    val uiState: StateFlow<NowUiState> = combine(data, clock, query, listenerGranted) { d, now, q, granted ->
-        buildState(d, now, q, granted)
+    val uiState: StateFlow<NowUiState> = combine(data, clock, query, listenerGranted, delivering) { d, now, q, granted, busy ->
+        buildState(d, now, q, granted).copy(delivering = busy)
     }.onEach { s ->
-        Log.d(TAG, "state: rows=${s.sections.sumOf { it.items.size }} dismissed=${s.recentlyDismissed.size} hero=${s.heroCount}")
+        Log.d(
+            TAG,
+            "state: rows=${s.sections.sumOf { it.items.size }} dismissed=${s.recentlyDismissed.size} hero=${s.heroCount} " +
+                "held=${s.heldCount} nextBatch=${s.nextBatch?.let { "${it.laneId}@${it.atMillis}x${it.heldCount}" }}",
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NowUiState())
 
     private val _events = Channel<NowEvent>(Channel.BUFFERED)
@@ -258,6 +283,33 @@ class NowViewModel @Inject constructor(
         }
     }
 
+    /** Deliver now on the Next batch card: mirrors the lane's held rows immediately. */
+    fun deliverBatch(laneId: Long) {
+        if (delivering.value != null) return
+        delivering.value = laneId
+        viewModelScope.launch {
+            val delivered = try {
+                mirrorActions.deliverHeld(laneId)
+            } catch (e: Exception) {
+                Log.w(TAG, "deliver batch lane=$laneId: failed", e)
+                -1
+            } finally {
+                delivering.value = null
+            }
+            Log.i(TAG, "deliver batch lane=$laneId delivered=$delivered")
+            _events.send(
+                when {
+                    delivered > 0 -> NowEvent.Message("Delivered $delivered to your shade")
+                    delivered == 0 -> NowEvent.Message(
+                        "Nothing delivered; check Doorman's notification permission",
+                        isError = true,
+                    )
+                    else -> NowEvent.Message("Couldn't deliver the batch", isError = true)
+                },
+            )
+        }
+    }
+
     override fun onCleared() {
         // The scope is already cancelled; commit archives whose undo window was cut short.
         val pending = pendingArchives.toMap()
@@ -292,6 +344,8 @@ class NowViewModel @Inject constructor(
             loading = false,
             query = q,
             heroCount = d.heroCount,
+            heldCount = d.batches.heldCount,
+            nextBatch = nextBatch(d.batches.byLane, d.batches.lanes, now, zone),
             sections = sections,
             recentlyDismissed = recent,
             context = NowContextUi(
@@ -312,6 +366,13 @@ class NowViewModel @Inject constructor(
         val dismissed: List<NotificationRecord>,
         val heroCount: Int,
         val context: ContextSnapshot?,
+        val batches: BatchData,
+    )
+
+    private data class BatchData(
+        val heldCount: Int,
+        val byLane: List<LaneHeldCountRow>,
+        val lanes: List<Lane>,
     )
 
     private companion object {
