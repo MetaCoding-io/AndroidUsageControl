@@ -296,6 +296,33 @@ interface NotificationDao {
     """)
     fun unroutedFlow(since: Long, ownPackage: String, limit: Int = 500): Flow<List<UnroutedRow>>
 
+    // -- Mirrors (R014, D011) --
+
+    /** Record the mirror outcome for a row: posted mirror id (NULL when blocked), state and decay time. */
+    @Query("UPDATE notifications SET mirrorId = :mirrorId, mirrorState = :state, decayAt = :decayAt WHERE id = :id")
+    suspend fun setMirror(id: Long, mirrorId: Int?, state: String, decayAt: Long?): Int
+
+    /** Change only the mirror state (e.g. DECAYED), keeping mirrorId so the source stays traceable. */
+    @Query("UPDATE notifications SET mirrorState = :state WHERE id = :id")
+    suspend fun setMirrorState(id: Long, state: String): Int
+
+    /** The most recent row whose mirror was posted with [mirrorId]. */
+    @Query("SELECT * FROM notifications WHERE mirrorId = :mirrorId ORDER BY timestamp DESC LIMIT 1")
+    suspend fun findByMirrorId(mirrorId: Int): NotificationEntity?
+
+    /** Shown mirrors (MIRRORED/RESTORED) whose decayAt has passed [now], oldest first. */
+    @Query("""
+        SELECT * FROM notifications
+        WHERE mirrorState IN ('MIRRORED', 'RESTORED') AND decayAt IS NOT NULL AND decayAt <= :now
+        ORDER BY decayAt ASC
+        LIMIT :limit
+    """)
+    suspend fun dueForDecay(now: Long, limit: Int = 200): List<NotificationEntity>
+
+    /** Earliest pending decay time among shown mirrors, for scheduling the one-off decay pass. */
+    @Query("SELECT MIN(decayAt) FROM notifications WHERE mirrorState IN ('MIRRORED', 'RESTORED') AND decayAt IS NOT NULL")
+    suspend fun nextDecayAt(): Long?
+
     // Hour-of-day distribution of dismissed notifications per app
     @Query("""
         SELECT packageName, appName,

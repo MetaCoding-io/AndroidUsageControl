@@ -294,4 +294,44 @@ class NotificationDaoTest {
         assertEquals(2, rows[0].count)
         assertNull(rows[1].channelId)
     }
+
+    @Test
+    fun setMirror_findByMirrorId_roundTrips() = runBlocking {
+        val id = dao.upsertByKey(entity("m1", timestamp = 2_000L))
+        assertEquals(1, dao.setMirror(id, mirrorId = 42, state = "MIRRORED", decayAt = 9_000L))
+
+        val row = dao.findByMirrorId(42)!!
+        assertEquals(id, row.id)
+        assertEquals("MIRRORED", row.mirrorState)
+        assertEquals(9_000L, row.decayAt)
+        assertNull(dao.findByMirrorId(43))
+    }
+
+    @Test
+    fun dueForDecay_onlyShownMirrorsPastDecay() = runBlocking {
+        val due = dao.upsertByKey(entity("due", timestamp = 1_000L))
+        val restored = dao.upsertByKey(entity("restored", timestamp = 1_000L))
+        val future = dao.upsertByKey(entity("future", timestamp = 1_000L))
+        val never = dao.upsertByKey(entity("never", timestamp = 1_000L))
+        val blocked = dao.upsertByKey(entity("blocked", timestamp = 1_000L))
+        val decayed = dao.upsertByKey(entity("decayed", timestamp = 1_000L))
+        dao.setMirror(due, 1, "MIRRORED", 5_000L)
+        dao.setMirror(restored, 2, "RESTORED", 4_000L)
+        dao.setMirror(future, 3, "MIRRORED", 50_000L)
+        dao.setMirror(never, 4, "MIRRORED", null)
+        dao.setMirror(blocked, null, "BLOCKED", 1_000L)
+        dao.setMirror(decayed, 6, "MIRRORED", 2_000L)
+        dao.setMirrorState(decayed, "DECAYED")
+
+        val rows = dao.dueForDecay(now = 10_000L)
+
+        assertEquals(listOf(restored, due), rows.map { it.id })
+        assertEquals("earliest pending, including past-due", 4_000L, dao.nextDecayAt())
+    }
+
+    @Test
+    fun nextDecayAt_nullWhenNothingPending() = runBlocking {
+        dao.upsertByKey(entity("plain"))
+        assertNull(dao.nextDecayAt())
+    }
 }

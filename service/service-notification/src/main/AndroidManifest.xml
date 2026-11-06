@@ -6,6 +6,10 @@
         <receiver
             android:name="com.usagecontrol.service.notification.ScreenerActionReceiver"
             android:exported="false" />
+        <!-- Mirror reply forwarding (explicit, mutable in-app PendingIntents only) -->
+        <receiver
+            android:name="com.usagecontrol.service.notification.MirrorActionReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

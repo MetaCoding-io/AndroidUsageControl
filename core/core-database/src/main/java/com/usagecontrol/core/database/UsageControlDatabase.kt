@@ -36,7 +36,7 @@ import com.usagecontrol.core.model.DefaultLanes
         LaneEntity::class,
         RouteEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class UsageControlDatabase : RoomDatabase() {
@@ -136,6 +136,17 @@ abstract class UsageControlDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `notifications` ADD COLUMN `laneId` INTEGER")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_laneId` ON `notifications` (`laneId`)")
                 seedDefaultLanes(db)
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // DDL must match the generated schemas/.../6.json exactly.
+                db.execSQL("ALTER TABLE `notifications` ADD COLUMN `mirrorId` INTEGER")
+                db.execSQL("ALTER TABLE `notifications` ADD COLUMN `mirrorState` TEXT")
+                db.execSQL("ALTER TABLE `notifications` ADD COLUMN `decayAt` INTEGER")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_mirrorId` ON `notifications` (`mirrorId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_decayAt` ON `notifications` (`decayAt`)")
             }
         }
 

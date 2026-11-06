@@ -13,6 +13,8 @@ import androidx.room.PrimaryKey
         Index("userAction"),
         Index(value = ["key"], unique = true),
         Index("laneId"),
+        Index("mirrorId"),
+        Index("decayAt"),
     ]
 )
 data class NotificationEntity(
@@ -60,4 +62,21 @@ data class NotificationEntity(
     val actionsJson: String? = null,
     // v5: resolved Lane id (lanes.id); NULL until routed
     val laneId: Long? = null,
+    // v6: Doorman mirror tracking (MirrorState name); NULL = never considered for mirroring
+    val mirrorId: Int? = null,
+    val mirrorState: String? = null,
+    val decayAt: Long? = null,
 )
+
+/** Lifecycle of a notification's Doorman mirror, persisted by [name] in NotificationEntity.mirrorState. */
+enum class MirrorState {
+    NONE,
+    MIRRORED,
+    BLOCKED,
+    DECAYED,
+    RESTORED;
+
+    companion object {
+        fun fromName(name: String?): MirrorState? = entries.firstOrNull { it.name == name }
+    }
+}

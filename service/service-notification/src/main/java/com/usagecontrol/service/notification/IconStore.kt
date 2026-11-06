@@ -2,6 +2,7 @@ package com.usagecontrol.service.notification
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
@@ -70,6 +71,19 @@ class IconStore @Inject constructor(
             relative
         } catch (e: Exception) {
             Log.w(TAG, "save: failed to store icon for $pkg", e)
+            null
+        }
+    }
+
+    /** Decodes a stored icon by its relative path; null for unsafe, missing or undecodable files. */
+    fun loadBitmap(path: String?): Bitmap? {
+        if (path == null || !isSafeRelativePath(path)) return null
+        val file = File(context.filesDir, path)
+        if (!file.isFile) return null
+        return try {
+            BitmapFactory.decodeFile(file.path)
+        } catch (e: Exception) {
+            Log.w(TAG, "loadBitmap: failed to decode $path", e)
             null
         }
     }

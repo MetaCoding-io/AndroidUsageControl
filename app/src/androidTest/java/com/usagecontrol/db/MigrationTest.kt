@@ -130,4 +130,43 @@ class MigrationTest {
         }
         db.close()
     }
+
+    @Test
+    fun migrate5To6_addsNullMirrorColumns() {
+        helper.createDatabase(dbName, 5).use { db ->
+            db.execSQL(
+                "INSERT INTO notifications (packageName, appName, title, text, subText, category, " +
+                    "priority, timestamp, groupKey, isOngoing, userAction, actionTimestamp, " +
+                    "ruleIdIfAutoDismissed, `key`, laneId) VALUES ('com.example.a', 'A', 't', 'x', NULL, NULL, " +
+                    "0, 1000, NULL, 0, 'NONE', NULL, NULL, 'k1', 4)"
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbName, 6, true, UsageControlDatabase.MIGRATION_5_6)
+
+        db.query("SELECT `key`, laneId, mirrorId, mirrorState, decayAt FROM notifications").use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            assertEquals("k1", c.getString(0))
+            assertEquals(4L, c.getLong(1))
+            assertTrue("existing rows were never mirrored", c.isNull(2))
+            assertTrue(c.isNull(3))
+            assertTrue(c.isNull(4))
+        }
+        db.close()
+    }
+
+    @Test
+    fun migrate3To6_chainsMigrations() {
+        helper.createDatabase(dbName, 3).close()
+        val db = helper.runMigrationsAndValidate(
+            dbName, 6, true,
+            UsageControlDatabase.MIGRATION_3_4, UsageControlDatabase.MIGRATION_4_5, UsageControlDatabase.MIGRATION_5_6,
+        )
+        db.query("SELECT COUNT(*) FROM lanes").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(6, c.getInt(0))
+        }
+        db.close()
+    }
 }
