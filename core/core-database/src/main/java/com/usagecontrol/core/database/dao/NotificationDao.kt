@@ -306,6 +306,17 @@ interface NotificationDao {
     @Query("UPDATE notifications SET mirrorState = :state WHERE id = :id")
     suspend fun setMirrorState(id: Long, state: String): Int
 
+    /**
+     * Record that Doorman (not the user) took a row out of view, e.g. BLOCKED or DECAYED.
+     * userAction is left alone so it never counts as a dismissal, and a row that was
+     * already removed (a restored mirror decaying) keeps its original removal.
+     */
+    @Query("""
+        UPDATE notifications SET removalReason = :reason, removedAt = :timestamp
+        WHERE id = :id AND removedAt IS NULL
+    """)
+    suspend fun markRemovedByDoorman(id: Long, reason: String, timestamp: Long): Int
+
     /** The most recent row whose mirror was posted with [mirrorId]. */
     @Query("SELECT * FROM notifications WHERE mirrorId = :mirrorId ORDER BY timestamp DESC LIMIT 1")
     suspend fun findByMirrorId(mirrorId: Int): NotificationEntity?

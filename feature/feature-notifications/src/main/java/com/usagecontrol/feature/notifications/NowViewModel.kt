@@ -3,6 +3,7 @@ package com.usagecontrol.feature.notifications
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.usagecontrol.core.common.MirrorActions
 import com.usagecontrol.core.common.NotificationActions
 import com.usagecontrol.core.common.NotificationActions.OpenResult
 import com.usagecontrol.core.common.PermissionChecker
@@ -76,6 +77,7 @@ class NowViewModel @Inject constructor(
     private val contextSnapshotDao: ContextSnapshotDao,
     private val permissionChecker: PermissionChecker,
     private val notificationActions: NotificationActions,
+    private val mirrorActions: MirrorActions,
 ) : ViewModel() {
 
     private val zone: ZoneId = ZoneId.systemDefault()
@@ -224,6 +226,35 @@ class NowViewModel @Inject constructor(
             if (result != OpenResult.OPENED) {
                 _events.send(NowEvent.Message("Original no longer available"))
             }
+        }
+    }
+
+    /** Re-posts an archived or dismissed row as a Doorman mirror in its lane (R014). */
+    fun restore(record: NotificationRecord) {
+        viewModelScope.launch {
+            // A restore inside the undo window must not be followed by the pending archive commit.
+            pendingArchives.remove(record.id)?.job?.cancel()
+            val result = try {
+                mirrorActions.restore(record.id)
+            } catch (e: Exception) {
+                Log.w(TAG, "restore id=${record.id}: failed", e)
+                MirrorActions.RestoreResult.FAILED
+            }
+            Log.i(TAG, "restore id=${record.id} key=${record.key}: $result")
+            _events.send(
+                when (result) {
+                    MirrorActions.RestoreResult.RESTORED -> NowEvent.Message("Restored to your shade")
+                    MirrorActions.RestoreResult.NOT_FOUND -> NowEvent.Message("That notification is no longer in history")
+                    MirrorActions.RestoreResult.NO_LANE -> NowEvent.Message(
+                        "No Quiet, Digest or Batched lane to restore into",
+                        isError = true,
+                    )
+                    MirrorActions.RestoreResult.FAILED -> NowEvent.Message(
+                        "Couldn't restore it; check Doorman's notification permission",
+                        isError = true,
+                    )
+                },
+            )
         }
     }
 

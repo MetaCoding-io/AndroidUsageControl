@@ -27,5 +27,9 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.androidx.core.ktx)
 
+    implementation(libs.work.runtime.ktx)
+    implementation(libs.hilt.work)
+    ksp(libs.hilt.work.compiler)
+
     testImplementation(libs.junit)
 }

@@ -11,6 +11,7 @@ import com.usagecontrol.core.database.LaneRepository
 import com.usagecontrol.core.database.dao.LiveNotificationDao
 import com.usagecontrol.core.database.dao.NotificationDao
 import com.usagecontrol.core.database.entity.LiveNotificationEntity
+import com.usagecontrol.core.database.entity.MirrorState
 import com.usagecontrol.core.database.entity.NotificationEntity
 import com.usagecontrol.core.model.ActionType
 import com.usagecontrol.core.model.NotificationAction
@@ -19,6 +20,8 @@ import com.usagecontrol.core.model.RulePillar
 import com.usagecontrol.core.rules.EvaluationContext
 import com.usagecontrol.core.rules.LaneInput
 import com.usagecontrol.core.rules.LaneResolver
+import com.usagecontrol.core.rules.MirrorDecision
+import com.usagecontrol.core.rules.MirrorPolicy
 import com.usagecontrol.core.rules.Resolution
 import com.usagecontrol.core.rules.ProvisionalLaneClassifier
 import com.usagecontrol.core.rules.RuleEngine
@@ -52,6 +55,7 @@ class NotificationCaptureService : NotificationListenerService() {
     @Inject lateinit var pendingIntentCache: PendingIntentCache
     @Inject lateinit var laneRepository: LaneRepository
     @Inject lateinit var screenerNotifier: ScreenerNotifier
+    @Inject lateinit var mirrorPoster: MirrorPoster
 
     private val errorHandler = CoroutineExceptionHandler { _, e ->
         Log.e(TAG, "capture failed", e)
@@ -97,6 +101,8 @@ class NotificationCaptureService : NotificationListenerService() {
         val notification = sbn.notification ?: return
         val key = sbn.key
         if (ScreenerMapping.isOwnScreenerPost(sbn.packageName, notification.channelId, packageName)) return
+        // Loop guard: Doorman's own mirrors and lane summaries are never captured or re-mirrored.
+        if (MirrorLifecycle.isOwnMirrorPost(sbn.packageName, notification.channelId, packageName)) return
 
         cacheIntents(key, notification)
 
@@ -116,8 +122,95 @@ class NotificationCaptureService : NotificationListenerService() {
         val updateCount = notificationDao.getById(recordId)?.updateCount ?: 0
         Log.d(TAG, "posted key=$key id=$recordId updateCount=$updateCount lane=${entity.provisionalLane} laneId=${entity.laneId}")
 
-        if (applyRules) applyDismissRules(sbn, entity, recordId)
+        // Reconcile (applyRules = false) must not cancel what the user can already see.
+        val autoDismissed = applyRules && applyDismissRules(sbn, entity, recordId)
+        if (applyRules && !autoDismissed) applyMirrorPolicy(sbn, entity.copy(id = recordId), resolution, personKey)
         if (resolution != null) maybeScreen(entity, resolution, personKey, interactive = applyRules)
+    }
+
+    /**
+     * Mirrors, blocks or passes a just-posted notification by its lane (R014, D011). A mirror
+     * is posted before the original is cancelled, so a failed mirror post leaves the original
+     * in place instead of losing it.
+     */
+    private suspend fun applyMirrorPolicy(
+        sbn: StatusBarNotification,
+        entity: NotificationEntity,
+        resolution: Resolution?,
+        personKey: String?,
+    ) {
+        val lane = try {
+            resolution?.let { laneRepository.getLane(it.laneId) }
+        } catch (e: Exception) {
+            Log.w(MIRROR_TAG, "lane lookup failed for row=${entity.id}; passing through", e)
+            null
+        }
+        val previous = notificationDao.getById(entity.id)
+        val decision = if (entity.isGroupSummary) {
+            // Cancelling an app's group summary can take Instant children with it; leave it alone.
+            MirrorDecision.Pass("group-summary")
+        } else {
+            MirrorPolicy.decide(
+                lane = lane,
+                isOngoingOrLive = sbn.isOngoing,
+                isOwnPackage = sbn.packageName == packageName,
+                breakthroughHit = lane != null && MirrorPolicy.breakthroughHit(
+                    lane.breakthroughsJson, entity.title, entity.text, personKey,
+                ),
+                postTime = sbn.postTime,
+            )
+        }
+        Log.i(MIRROR_TAG, "decision ${decisionName(decision)} reason=${decision.reason} row=${entity.id} pkg=${sbn.packageName} lane=${lane?.id}")
+
+        when (decision) {
+            is MirrorDecision.Pass -> {
+                // Re-routed to Instant or hit a breakthrough on update: the original stays, so drop the old mirror.
+                val oldMirror = previous?.mirrorId
+                if (oldMirror != null && previous?.mirrorState in MirrorLifecycle.SHOWN_STATES) {
+                    mirrorPoster.cancel(oldMirror)
+                    notificationDao.setMirror(entity.id, oldMirror, MirrorState.NONE.name, null)
+                    Log.i(MIRROR_TAG, "cancelled stale mirror id=$oldMirror row=${entity.id}: now ${decision.reason}")
+                }
+            }
+            is MirrorDecision.Block -> {
+                notificationDao.setMirror(entity.id, null, MirrorState.BLOCKED.name, null)
+                cancelOriginal(sbn.key)
+                Log.i(MIRROR_TAG, "blocked row=${entity.id} key=${sbn.key}")
+            }
+            is MirrorDecision.Mirror -> {
+                val mirrorLane = lane ?: return
+                val mirrorId = mirrorPoster.post(entity, mirrorLane, sbn, silent = decision.silent)
+                if (mirrorId == null) {
+                    Log.w(MIRROR_TAG, "mirror post failed row=${entity.id}; original left in place")
+                    return
+                }
+                notificationDao.setMirror(entity.id, mirrorId, MirrorState.MIRRORED.name, decision.decayAtMillis)
+                cancelOriginal(sbn.key)
+                if (decision.decayAtMillis != null) scheduleDecay()
+            }
+        }
+    }
+
+    private fun cancelOriginal(key: String) {
+        try {
+            cancelNotification(key)
+        } catch (e: Exception) {
+            Log.w(MIRROR_TAG, "cancel original key=$key failed", e)
+        }
+    }
+
+    private suspend fun scheduleDecay() {
+        try {
+            MirrorDecayWorker.scheduleNext(applicationContext, notificationDao.nextDecayAt())
+        } catch (e: Exception) {
+            Log.w(MIRROR_TAG, "decay scheduling failed; periodic pass will catch up", e)
+        }
+    }
+
+    private fun decisionName(decision: MirrorDecision): String = when (decision) {
+        is MirrorDecision.Pass -> "PASS"
+        is MirrorDecision.Block -> "BLOCK"
+        is MirrorDecision.Mirror -> "MIRROR"
     }
 
     /**
@@ -173,20 +266,71 @@ class NotificationCaptureService : NotificationListenerService() {
     private suspend fun handleRemoved(sbn: StatusBarNotification, reason: Int) {
         val key = sbn.key
         val reasonName = CaptureMapping.removalReasonName(reason)
-        pendingIntentCache.remove(key)
+        if (MirrorLifecycle.isOwnMirrorPost(sbn.packageName, sbn.notification?.channelId, packageName)) {
+            handleMirrorRemoved(sbn, reasonName)
+            return
+        }
 
         if (liveNotificationDao.deleteByKey(key) > 0) {
+            pendingIntentCache.remove(key)
             Log.d(TAG, "live removed key=$key reason=$reasonName")
             return
         }
         val id = notificationDao.findIdByKey(key)
         if (id == null) {
+            pendingIntentCache.remove(key)
             Log.d(TAG, "removed key=$key reason=$reasonName: no live history row")
             return
         }
-        notificationDao.markRemoved(id, reasonName, System.currentTimeMillis())
-        val updateCount = notificationDao.getById(id)?.updateCount ?: 0
-        Log.d(TAG, "removed key=$key id=$id updateCount=$updateCount reason=$reasonName")
+        val row = notificationDao.getById(id)
+        val now = System.currentTimeMillis()
+        when (MirrorLifecycle.sourceRemoval(reasonName, row?.mirrorState)) {
+            MirrorLifecycle.SourceRemoval.KEEP_AS_MIRROR -> {
+                // Doorman swapped it for a mirror; keep its intents so Now's open and restore still work.
+                Log.d(MIRROR_TAG, "original key=$key id=$id cancelled for mirror ${row?.mirrorId}; row stays live")
+            }
+            MirrorLifecycle.SourceRemoval.RECORD_BLOCKED -> {
+                pendingIntentCache.remove(key)
+                notificationDao.markRemovedByDoorman(id, reasonName, now)
+                Log.d(MIRROR_TAG, "original key=$key id=$id blocked: recorded, not a dismissal")
+            }
+            MirrorLifecycle.SourceRemoval.RECORD_REMOVED -> {
+                pendingIntentCache.remove(key)
+                notificationDao.markRemoved(id, reasonName, now)
+                // The original went some other way (race with our cancel): its mirror goes too.
+                val mirrorId = row?.mirrorId
+                if (mirrorId != null && row?.mirrorState in MirrorLifecycle.SHOWN_STATES) {
+                    mirrorPoster.cancel(mirrorId)
+                    notificationDao.setMirror(id, mirrorId, MirrorState.NONE.name, null)
+                    Log.i(MIRROR_TAG, "original key=$key removed ($reasonName); cancelled its mirror id=$mirrorId")
+                }
+                Log.d(TAG, "removed key=$key id=$id updateCount=${row?.updateCount ?: 0} reason=$reasonName")
+            }
+        }
+    }
+
+    /**
+     * A Doorman mirror left the shade. User removals (swipe, clear all, tap) are recorded on
+     * the source row as that row's dismissal/open; Doorman's own cancels are already tracked.
+     */
+    private suspend fun handleMirrorRemoved(sbn: StatusBarNotification, reasonName: String) {
+        if (!MirrorLifecycle.isUserMirrorRemoval(sbn.id, reasonName)) {
+            Log.d(MIRROR_TAG, "mirror id=${sbn.id} removed by Doorman ($reasonName)")
+            return
+        }
+        val rowId = sbn.notification?.extras?.getLong(MirrorMapping.EXTRA_SOURCE_ROW_ID, 0L)?.takeIf { it > 0 }
+        val row = rowId?.let { notificationDao.getById(it) }?.takeIf { it.mirrorId == sbn.id }
+            ?: notificationDao.findByMirrorId(sbn.id)
+        if (row == null) {
+            Log.w(MIRROR_TAG, "mirror id=${sbn.id} removed ($reasonName): no source row")
+            return
+        }
+        notificationDao.markRemoved(row.id, reasonName, System.currentTimeMillis())
+        // Gone by the user's hand: nothing left to decay.
+        notificationDao.setMirror(row.id, sbn.id, row.mirrorState ?: MirrorState.MIRRORED.name, null)
+        row.key?.let(pendingIntentCache::remove)
+        mirrorPoster.pruneEmptySummaries()
+        Log.i(MIRROR_TAG, "mirror id=${sbn.id} removed by user ($reasonName): recorded on row=${row.id}")
     }
 
     /**
@@ -230,7 +374,8 @@ class NotificationCaptureService : NotificationListenerService() {
         )
     }
 
-    private suspend fun applyDismissRules(sbn: StatusBarNotification, entity: NotificationEntity, recordId: Long) {
+    /** Applies the first matching DISMISS_NOTIFICATION rule; true when the notification was auto-dismissed. */
+    private suspend fun applyDismissRules(sbn: StatusBarNotification, entity: NotificationEntity, recordId: Long): Boolean {
         val evalContext = EvaluationContext(
             packageName = sbn.packageName,
             notificationTitle = entity.title,
@@ -239,7 +384,7 @@ class NotificationCaptureService : NotificationListenerService() {
         )
         val dismissRule = ruleEngine.findMatchingRules(RulePillar.NOTIFICATION, evalContext)
             .firstOrNull { rule -> rule.actions.any { it.type == ActionType.DISMISS_NOTIFICATION } }
-            ?: return
+            ?: return false
 
         notificationDao.markAutoDismissed(
             id = recordId,
@@ -248,6 +393,7 @@ class NotificationCaptureService : NotificationListenerService() {
         )
         Log.d(TAG, "auto-dismiss key=${sbn.key} id=$recordId rule=${dismissRule.id}")
         cancelNotification(sbn.key)
+        return true
     }
 
     // -- builders --
@@ -385,6 +531,7 @@ class NotificationCaptureService : NotificationListenerService() {
     companion object {
         private const val TAG = "NotificationCapture"
         private const val LANES_TAG = "Lanes"
+        private const val MIRROR_TAG = "Mirror"
 
         /** The bound listener, or null while unbound; used by [NotificationActionsImpl]. */
         @Volatile

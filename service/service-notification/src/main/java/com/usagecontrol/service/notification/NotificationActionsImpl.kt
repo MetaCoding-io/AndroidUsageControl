@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import com.usagecontrol.core.common.NotificationActions
 import com.usagecontrol.core.common.NotificationActions.OpenResult
 import com.usagecontrol.core.common.NotificationActions.Result
@@ -37,6 +38,8 @@ class NotificationActionsImpl @Inject constructor(
             ?: return Result.LISTENER_UNAVAILABLE.also { Log.w(TAG, "archive key=$key: listener-unavailable") }
         return try {
             service.cancelNotification(key)
+            // A mirrored row's original is already gone; its Doorman mirror is what is in the shade.
+            NotificationManagerCompat.from(context).cancel(MirrorMapping.mirrorIdFor(key))
             Log.i(TAG, "archive key=$key: cancelled")
             Result.DONE
         } catch (e: Exception) {

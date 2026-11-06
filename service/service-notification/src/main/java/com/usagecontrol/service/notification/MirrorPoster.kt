@@ -138,6 +138,26 @@ class MirrorPoster @Inject constructor(
         NotificationManagerCompat.from(context).cancel(mirrorId)
     }
 
+    /** Cancels lane group summaries with no mirror left under them. Returns how many were cancelled. */
+    fun pruneEmptySummaries(): Int {
+        val nm = manager ?: return 0
+        val active = try {
+            nm.activeNotifications.orEmpty()
+        } catch (e: Exception) {
+            Log.w(TAG, "pruneEmptySummaries: cannot read active notifications", e)
+            return 0
+        }
+        val liveGroups = active.filter { MirrorMapping.isMirrorId(it.id) }.mapNotNull { it.notification.group }.toSet()
+        val empty = active.filter {
+            !MirrorMapping.isMirrorId(it.id) &&
+                MirrorMapping.isMirrorChannel(it.notification.channelId) &&
+                it.notification.group !in liveGroups
+        }
+        empty.forEach { nm.cancel(it.id) }
+        if (empty.isNotEmpty()) Log.d(TAG, "pruned ${empty.size} empty lane summaries")
+        return empty.size
+    }
+
     /**
      * Updates a shown mirror after a reply was forwarded: shows the sent text as remote
      * input history (or nothing on failure) so the reply spinner stops.

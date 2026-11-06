@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -116,6 +117,7 @@ fun NowScreen(viewModel: NowViewModel = hiltViewModel()) {
                 onOpen = viewModel::open,
                 onArchive = viewModel::archive,
                 onSnoozeRequest = { snoozeTarget = it },
+                onRestore = viewModel::restore,
             ),
         )
         SnackbarHost(
@@ -140,6 +142,8 @@ internal class RowActions(
     val onOpen: (NotificationRecord) -> Unit,
     val onArchive: (NotificationRecord) -> Unit,
     val onSnoozeRequest: (NotificationRecord) -> Unit,
+    /** Re-posts an archived/dismissed row as a Doorman mirror. */
+    val onRestore: (NotificationRecord) -> Unit = {},
 )
 
 @Composable
@@ -217,12 +221,23 @@ private fun NowContent(state: NowUiState, onQueryChange: (String) -> Unit, rowAc
             }
             if (dismissedExpanded) {
                 items(state.recentlyDismissed, key = { "d:${it.id}" }) { record ->
-                    NotificationItem(
-                        record,
-                        Modifier.padding(horizontal = 12.dp),
-                        unread = false,
-                        onClick = { rowActions.onOpen(record) },
-                    )
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NotificationItem(
+                            record,
+                            Modifier.weight(1f),
+                            unread = false,
+                            onClick = { rowActions.onOpen(record) },
+                        )
+                        IconButton(
+                            onClick = { rowActions.onRestore(record) },
+                            modifier = Modifier.testTag("now_restore"),
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = "Restore to shade")
+                        }
+                    }
                 }
             }
         }
