@@ -1,46 +1,37 @@
 package com.usagecontrol.feature.settings
 
 import android.content.Context
+import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.usagecontrol.core.common.TimeUtils
-import com.usagecontrol.core.database.dao.ContextSnapshotDao
-import com.usagecontrol.core.database.dao.NotificationDao
-import com.usagecontrol.core.database.dao.SuggestionDao
-import com.usagecontrol.core.database.dao.UsageDao
-import com.usagecontrol.service.notification.IconStore
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 
 /**
- * WorkManager worker that runs daily to clean up old data
- * based on the configured retention period.
+ * WorkManager worker that runs daily to clean up old data (rows, stored icons and cached
+ * PendingIntents) based on the configured retention period. See [RetentionCleaner].
  */
 @HiltWorker
 class CleanupWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
-    private val notificationDao: NotificationDao,
-    private val usageDao: UsageDao,
-    private val contextSnapshotDao: ContextSnapshotDao,
-    private val suggestionDao: SuggestionDao,
-    private val iconStore: IconStore,
+    private val retentionCleaner: RetentionCleaner,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("usage_control_settings", Context.MODE_PRIVATE)
         val retentionDays = prefs.getInt("retention_days", 30)
-        val cutoff = TimeUtils.daysAgo(retentionDays)
-        val cutoffDate = TimeUtils.formatDate(cutoff)
-
-        notificationDao.deleteOlderThan(cutoff)
-        usageDao.deleteOlderThan(cutoffDate)
-        contextSnapshotDao.deleteOlderThan(cutoff)
-        suggestionDao.deleteResolved(cutoff)
-        iconStore.pruneUnreferenced(notificationDao.getAllIconPaths().toSet())
-
-        return Result.success()
+        return try {
+            retentionCleaner.run(retentionDays)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(RetentionCleaner.TAG, "cleanup failed; will retry", e)
+            Result.retry()
+        }
     }
 
     companion object {

@@ -2,6 +2,8 @@ package com.usagecontrol.feature.settings
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -34,11 +36,16 @@ fun SettingsScreen(
     val ruleCount by viewModel.ruleCount.collectAsStateWithLifecycle()
     val cleanupResult by viewModel.cleanupResult.collectAsStateWithLifecycle()
     val autoCleanupEnabled by viewModel.autoCleanupEnabled.collectAsStateWithLifecycle()
+    val exportResult by viewModel.exportResult.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
     var showRetentionPicker by remember { mutableStateOf(false) }
     var exportSnackbar by remember { mutableStateOf<String?>(null) }
+    // ACTION_CREATE_DOCUMENT: the user picks where the archive JSON goes; null = cancelled.
+    val archiveExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(viewModel::exportArchive) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -149,6 +156,14 @@ fun SettingsScreen(
                 },
             )
 
+            SettingsItem(
+                icon = Icons.Default.Archive,
+                title = "Export archive",
+                subtitle = "Save archived notifications as a JSON file (text only, no icons)",
+                onClick = { archiveExportLauncher.launch(viewModel.archiveExportFileName()) },
+                modifier = Modifier.testTag("settings_item_export_archive"),
+            )
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             // Help section
@@ -213,6 +228,19 @@ fun SettingsScreen(
             },
         ) {
             Text(result)
+        }
+    }
+
+    exportResult?.let { msg ->
+        Snackbar(
+            modifier = Modifier.padding(16.dp),
+            action = {
+                TextButton(onClick = { viewModel.clearExportResult() }) {
+                    Text("OK")
+                }
+            },
+        ) {
+            Text(msg)
         }
     }
 

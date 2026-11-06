@@ -2,24 +2,28 @@ package com.usagecontrol.feature.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.usagecontrol.core.common.TimeUtils
-import com.usagecontrol.core.database.dao.ContextSnapshotDao
+import com.usagecontrol.core.database.dao.LaneDao
 import com.usagecontrol.core.database.dao.NotificationDao
 import com.usagecontrol.core.database.dao.RuleDao
-import com.usagecontrol.core.database.dao.UsageDao
-import com.usagecontrol.service.notification.IconStore
+import com.usagecontrol.core.rules.ArchiveExport
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
@@ -27,10 +31,9 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val notificationDao: NotificationDao,
-    private val usageDao: UsageDao,
-    private val contextSnapshotDao: ContextSnapshotDao,
+    private val laneDao: LaneDao,
     private val ruleDao: RuleDao,
-    private val iconStore: IconStore,
+    private val retentionCleaner: RetentionCleaner,
 ) : ViewModel() {
 
     private val prefs: SharedPreferences =
@@ -47,6 +50,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _cleanupResult = MutableStateFlow<String?>(null)
     val cleanupResult: StateFlow<String?> = _cleanupResult
+
+    private val _exportResult = MutableStateFlow<String?>(null)
+    val exportResult: StateFlow<String?> = _exportResult
 
     private val _autoCleanupEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_CLEANUP, true))
     val autoCleanupEnabled: StateFlow<Boolean> = _autoCleanupEnabled
@@ -75,18 +81,46 @@ class SettingsViewModel @Inject constructor(
 
     fun runCleanup() {
         viewModelScope.launch {
-            val cutoff = TimeUtils.daysAgo(_retentionDays.value)
-            val cutoffDate = TimeUtils.formatDate(cutoff)
-
-            val notifDeleted = notificationDao.deleteOlderThan(cutoff)
-            val usageDeleted = usageDao.deleteOlderThan(cutoffDate)
-            val contextDeleted = contextSnapshotDao.deleteOlderThan(cutoff)
-            val referencedIcons = notificationDao.getAllIconPaths().toSet()
-            withContext(Dispatchers.IO) { iconStore.pruneUnreferenced(referencedIcons) }
-
-            _cleanupResult.value = "Cleaned up: $notifDeleted notifications, $usageDeleted usage records, $contextDeleted snapshots"
+            val r = retentionCleaner.run(_retentionDays.value)
+            _cleanupResult.value = "Cleaned up: ${r.notifications} notifications, ${r.usage} usage records, " +
+                "${r.snapshots} snapshots, ${r.icons} icons"
             refreshCounts()
         }
+    }
+
+    /** Suggested file name for the Export archive document picker. */
+    fun archiveExportFileName(now: Long = System.currentTimeMillis()): String =
+        "doorman-archive-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now)) + ".json"
+
+    /**
+     * Writes every archived row as JSON ([ArchiveExport]: text only, no icons or intents) to
+     * the document [uri] picked via ACTION_CREATE_DOCUMENT. Logged under tag Export.
+     */
+    fun exportArchive(uri: Uri) {
+        viewModelScope.launch {
+            _exportResult.value = try {
+                val written = withContext(Dispatchers.IO) {
+                    val rows = notificationDao.archivedForExport()
+                    val laneNames = laneDao.getAll().associate { it.id to it.name }
+                    val json = ArchiveExport.toJson(rows, laneNames, System.currentTimeMillis())
+                    val out = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("no output stream for $uri")
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    rows.size
+                }
+                Log.i(EXPORT_TAG, "rows written=$written uri=$uri")
+                "Exported $written archived notifications"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(EXPORT_TAG, "export failed uri=$uri", e)
+                "Export failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
+    fun clearExportResult() {
+        _exportResult.value = null
     }
 
     fun clearCleanupResult() {
@@ -139,5 +173,6 @@ class SettingsViewModel @Inject constructor(
     companion object {
         private const val KEY_RETENTION_DAYS = "retention_days"
         private const val KEY_AUTO_CLEANUP = "auto_cleanup_enabled"
+        private const val EXPORT_TAG = "Export"
     }
 }

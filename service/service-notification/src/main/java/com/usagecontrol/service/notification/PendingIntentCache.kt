@@ -38,6 +38,9 @@ class PendingIntentCache @Inject constructor() {
 
     fun remove(key: String): Entry? = entries.remove(key)
 
+    /** Drops every entry in [keys] (e.g. rows deleted by retention cleanup). Returns how many existed. */
+    fun removeAll(keys: Collection<String>): Int = keys.count { entries.remove(it) != null }
+
     fun clear() = entries.clear()
 
     val size: Int get() = entries.size

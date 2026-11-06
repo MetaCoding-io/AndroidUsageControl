@@ -56,6 +56,10 @@ interface NotificationDao {
     @Query("DELETE FROM notifications WHERE timestamp < :cutoffTimestamp")
     suspend fun deleteOlderThan(cutoffTimestamp: Long): Int
 
+    /** StatusBarNotification keys still held by rows [deleteOlderThan] would remove, for cache pruning. */
+    @Query("SELECT `key` FROM notifications WHERE timestamp < :cutoffTimestamp AND `key` IS NOT NULL")
+    suspend fun keysOlderThan(cutoffTimestamp: Long): List<String>
+
     @Query("SELECT COUNT(*) FROM notifications")
     suspend fun getCount(): Int
 
@@ -329,6 +333,16 @@ interface NotificationDao {
 
     @Query("SELECT * FROM notifications WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<NotificationEntity>
+
+    /** Every archived row (same predicate as [archiveFlow]) for JSON export, most recently removed first. */
+    @Query("""
+        SELECT * FROM notifications
+        WHERE (removedAt IS NOT NULL OR userAction IN ('DISMISSED', 'AUTO_DISMISSED', 'ARCHIVED'))
+        AND isGroupSummary = 0 AND isOngoing = 0
+        ORDER BY COALESCE(removedAt, actionTimestamp, timestamp) DESC
+        LIMIT :limit
+    """)
+    suspend fun archivedForExport(limit: Int = 50_000): List<NotificationEntity>
 
     /**
      * Rows captured since [since] for the daily digest: no group summaries, ongoing rows or
