@@ -8,6 +8,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 class MirrorPolicyTest {
 
@@ -52,13 +55,48 @@ class MirrorPolicyTest {
         assertEquals(now + 720 * 60_000L, d.decayAtMillis)
     }
 
-    @Test fun digestAndBatchedMirrorSilently() {
+    @Test fun digestMirrorsSilently() {
         val digest = decide(lane(DefaultLanes.DIGEST_ID)) as MirrorDecision.Mirror
         assertEquals("doorman_lane_5", digest.channelId)
         assertTrue(digest.silent)
-        val batched = decide(lane(DefaultLanes.BATCHED_ID)) as MirrorDecision.Mirror
-        assertEquals("doorman_lane_3", batched.channelId)
-        assertTrue(batched.silent)
+    }
+
+    @Test fun batchedHoldsUntilNextBatchTime() {
+        val utc = ZoneOffset.UTC
+        val at1000 = ZonedDateTime.of(2026, 11, 5, 10, 0, 0, 0, utc).toInstant().toEpochMilli()
+        val d = MirrorPolicy.decide(lane(DefaultLanes.BATCHED_ID), false, false, false, at1000, zone = utc)
+            as MirrorDecision.Hold
+        assertEquals(DefaultLanes.BATCHED_ID, d.laneId)
+        assertEquals(at1000 + 150 * 60_000L, d.deliverAtMillis) // default 12:30
+        assertEquals("batched", d.reason)
+
+        val custom = MirrorPolicy.decide(
+            lane(DefaultLanes.BATCHED_ID), false, false, false, at1000,
+            batchTimes = listOf(LocalTime.of(10, 15)), zone = utc,
+        ) as MirrorDecision.Hold
+        assertEquals(at1000 + 15 * 60_000L, custom.deliverAtMillis)
+    }
+
+    @Test fun batchedSenderWithinCooldownMirrorsSilently() {
+        val d = MirrorPolicy.decide(
+            lane(DefaultLanes.BATCHED_ID), false, false, false, now,
+            lastDeliveredForSenderMillis = now - 5 * 60_000L, cooldownMinutes = 15,
+        ) as MirrorDecision.Mirror
+        assertEquals("doorman_lane_3", d.channelId)
+        assertTrue(d.silent)
+        assertEquals("batched-sender-cooldown", d.reason)
+        // Cooldown elapsed -> held again.
+        assertTrue(
+            MirrorPolicy.decide(
+                lane(DefaultLanes.BATCHED_ID), false, false, false, now,
+                lastDeliveredForSenderMillis = now - 15 * 60_000L, cooldownMinutes = 15,
+            ) is MirrorDecision.Hold,
+        )
+    }
+
+    @Test fun batchedBreakthroughAndOngoingStillPass() {
+        assertEquals(MirrorDecision.Pass("breakthrough"), decide(lane(DefaultLanes.BATCHED_ID), breakthrough = true))
+        assertEquals(MirrorDecision.Pass("ongoing-or-live"), decide(lane(DefaultLanes.BATCHED_ID), ongoing = true))
     }
 
     @Test fun decayZeroMeansNever() {

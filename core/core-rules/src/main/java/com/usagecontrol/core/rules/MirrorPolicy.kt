@@ -2,6 +2,8 @@ package com.usagecontrol.core.rules
 
 import com.usagecontrol.core.model.Lane
 import com.usagecontrol.core.model.LanePolicy
+import java.time.LocalTime
+import java.time.ZoneId
 
 /** What the capture service should do with a just-posted notification after lane resolution. */
 sealed interface MirrorDecision {
@@ -23,6 +25,13 @@ sealed interface MirrorDecision {
         val decayAtMillis: Long?,
         override val reason: String,
     ) : MirrorDecision
+
+    /** Cancel the original and hold it (HELD) until the lane's next batch at [deliverAtMillis]. */
+    data class Hold(
+        val laneId: Long,
+        val deliverAtMillis: Long,
+        override val reason: String,
+    ) : MirrorDecision
 }
 
 /** A parsed breakthrough condition from [Lane.breakthroughsJson]. */
@@ -39,7 +48,9 @@ data class Breakthrough(val kind: Kind, val value: String) {
  * 3. No lane or Instant lane -> Pass.
  * 4. Breakthrough hit -> Pass (the user explicitly wants it to surface).
  * 5. Blocked -> Block.
- * 6. Quiet / Digest / Batched -> silent Mirror (Batched is held in S03; mirrored silently for now).
+ * 6. Batched -> Hold until the next batch time, unless the sender is within its
+ *    cooldown ([BatchSchedulePolicy.withinCooldown]), which mirrors silently now.
+ * 7. Quiet / Digest -> silent Mirror.
  */
 object MirrorPolicy {
 
@@ -59,6 +70,10 @@ object MirrorPolicy {
         isOwnPackage: Boolean,
         breakthroughHit: Boolean,
         postTime: Long,
+        batchTimes: List<LocalTime> = emptyList(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        lastDeliveredForSenderMillis: Long? = null,
+        cooldownMinutes: Int = BatchSchedulePolicy.DEFAULT_COOLDOWN_MINUTES,
     ): MirrorDecision {
         if (isOwnPackage) return MirrorDecision.Pass("own-package")
         if (isOngoingOrLive) return MirrorDecision.Pass("ongoing-or-live")
@@ -67,16 +82,28 @@ object MirrorPolicy {
         if (breakthroughHit) return MirrorDecision.Pass("breakthrough")
         return when (lane.policy) {
             LanePolicy.Blocked -> MirrorDecision.Block("blocked")
-            LanePolicy.Quiet, LanePolicy.Digest, LanePolicy.Batched -> MirrorDecision.Mirror(
-                channelId = channelIdFor(lane.id),
-                groupKey = groupKeyFor(lane.id),
-                silent = true,
-                decayAtMillis = decayAt(postTime, lane.decayMinutes),
-                reason = lane.policy.name.lowercase(),
-            )
+            LanePolicy.Batched ->
+                if (BatchSchedulePolicy.withinCooldown(lastDeliveredForSenderMillis, postTime, cooldownMinutes)) {
+                    silentMirror(lane, postTime, "batched-sender-cooldown")
+                } else {
+                    MirrorDecision.Hold(
+                        laneId = lane.id,
+                        deliverAtMillis = BatchSchedulePolicy.nextBatchAtMillis(batchTimes, postTime, zone),
+                        reason = "batched",
+                    )
+                }
+            LanePolicy.Quiet, LanePolicy.Digest -> silentMirror(lane, postTime, lane.policy.name.lowercase())
             LanePolicy.Instant -> MirrorDecision.Pass("instant")
         }
     }
+
+    private fun silentMirror(lane: Lane, postTime: Long, reason: String) = MirrorDecision.Mirror(
+        channelId = channelIdFor(lane.id),
+        groupKey = groupKeyFor(lane.id),
+        silent = true,
+        decayAtMillis = decayAt(postTime, lane.decayMinutes),
+        reason = reason,
+    )
 
     /**
      * True when any breakthrough in [breakthroughsJson] matches. PERSON matches the

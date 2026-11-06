@@ -14,6 +14,7 @@ import com.usagecontrol.core.database.entity.LiveNotificationEntity
 import com.usagecontrol.core.database.entity.MirrorState
 import com.usagecontrol.core.database.entity.NotificationEntity
 import com.usagecontrol.core.model.ActionType
+import com.usagecontrol.core.model.Lane
 import com.usagecontrol.core.model.NotificationAction
 import com.usagecontrol.core.model.Route
 import com.usagecontrol.core.model.RulePillar
@@ -177,18 +178,30 @@ class NotificationCaptureService : NotificationListenerService() {
                 cancelOriginal(sbn.key)
                 Log.i(MIRROR_TAG, "blocked row=${entity.id} key=${sbn.key}")
             }
-            is MirrorDecision.Mirror -> {
-                val mirrorLane = lane ?: return
-                val mirrorId = mirrorPoster.post(entity, mirrorLane, sbn, silent = decision.silent)
-                if (mirrorId == null) {
-                    Log.w(MIRROR_TAG, "mirror post failed row=${entity.id}; original left in place")
-                    return
-                }
-                notificationDao.setMirror(entity.id, mirrorId, MirrorState.MIRRORED.name, decision.decayAtMillis)
-                cancelOriginal(sbn.key)
-                if (decision.decayAtMillis != null) scheduleDecay()
+            is MirrorDecision.Mirror -> postMirror(entity, lane ?: return, sbn, decision.silent, decision.decayAtMillis)
+            // Interim until batch holding is wired (S03/T03): keep mirroring Batched lanes silently.
+            is MirrorDecision.Hold -> {
+                val heldLane = lane ?: return
+                postMirror(entity, heldLane, sbn, true, MirrorPolicy.decayAt(sbn.postTime, heldLane.decayMinutes))
             }
         }
+    }
+
+    private suspend fun postMirror(
+        entity: NotificationEntity,
+        lane: Lane,
+        sbn: StatusBarNotification,
+        silent: Boolean,
+        decayAtMillis: Long?,
+    ) {
+        val mirrorId = mirrorPoster.post(entity, lane, sbn, silent = silent)
+        if (mirrorId == null) {
+            Log.w(MIRROR_TAG, "mirror post failed row=${entity.id}; original left in place")
+            return
+        }
+        notificationDao.setMirror(entity.id, mirrorId, MirrorState.MIRRORED.name, decayAtMillis)
+        cancelOriginal(sbn.key)
+        if (decayAtMillis != null) scheduleDecay()
     }
 
     private fun cancelOriginal(key: String) {
@@ -211,6 +224,7 @@ class NotificationCaptureService : NotificationListenerService() {
         is MirrorDecision.Pass -> "PASS"
         is MirrorDecision.Block -> "BLOCK"
         is MirrorDecision.Mirror -> "MIRROR"
+        is MirrorDecision.Hold -> "HOLD"
     }
 
     /**
