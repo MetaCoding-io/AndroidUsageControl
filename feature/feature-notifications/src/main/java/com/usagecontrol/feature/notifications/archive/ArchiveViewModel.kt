@@ -30,8 +30,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** One archived row with its removal label (from ArchivePolicy, which needs mirrorState). */
-data class ArchiveRowUi(val record: NotificationRecord, val reason: String, val removedAt: Long)
+/** One archived row with its removal label (from ArchivePolicy, which needs mirrorState) and keyword chips. */
+data class ArchiveRowUi(
+    val record: NotificationRecord,
+    val reason: String,
+    val removedAt: Long,
+    val keywords: List<String> = emptyList(),
+)
 
 data class ArchiveUiState(
     val loading: Boolean = true,
@@ -78,7 +83,12 @@ class ArchiveViewModel @Inject constructor(
         }.distinctUntilChanged().flatMapLatest { q ->
             notificationDao.archiveFlow(sqlTerm(q.filter), q.laneId, q.packageName, ROW_LIMIT).map { list ->
                 val matched = list.filter { q.filter.matches(it) }.map { e ->
-                    ArchiveRowUi(e.toModel(), ArchivePolicy.reasonLabel(e), e.removedAt ?: e.actionTimestamp ?: e.timestamp)
+                    ArchiveRowUi(
+                        e.toModel(),
+                        ArchivePolicy.reasonLabel(e),
+                        e.removedAt ?: e.actionTimestamp ?: e.timestamp,
+                        rowKeywords(e.title, e.text),
+                    )
                 }
                 matched to (list.size >= ROW_LIMIT)
             }

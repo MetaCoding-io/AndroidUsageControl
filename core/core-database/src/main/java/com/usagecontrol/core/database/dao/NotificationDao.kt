@@ -330,6 +330,19 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<NotificationEntity>
 
+    /**
+     * Rows captured since [since] for the daily digest: no group summaries, ongoing rows or
+     * Doorman's own posts ([ownPackage]). Capped at [limit], newest first.
+     */
+    @Query("""
+        SELECT * FROM notifications
+        WHERE timestamp >= :since AND isGroupSummary = 0 AND isOngoing = 0
+        AND packageName != :ownPackage
+        ORDER BY timestamp DESC
+        LIMIT :limit
+    """)
+    suspend fun capturedSince(since: Long, ownPackage: String, limit: Int = 2000): List<NotificationEntity>
+
     // -- Mirrors (R014, D011) --
 
     /** Record the mirror outcome for a row: posted mirror id (NULL when blocked), state and decay time. */

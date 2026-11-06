@@ -26,6 +26,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.usagecontrol.core.common.ArchiveLink
 import com.usagecontrol.core.common.ScreenerLink
 import com.usagecontrol.core.ui.theme.DoormanTheme
 import com.usagecontrol.feature.learning.LearningScreen
@@ -34,6 +35,7 @@ import com.usagecontrol.feature.lockcontrol.modes.ModesScreen
 import com.usagecontrol.feature.notifications.NowScreen
 import com.usagecontrol.feature.notifications.apps.AppProfileScreen
 import com.usagecontrol.feature.notifications.archive.ArchiveScreen
+import com.usagecontrol.feature.notifications.archive.KeywordScreen
 import com.usagecontrol.feature.notifications.apps.AppsScreen
 import com.usagecontrol.feature.notifications.lanes.LaneEditorScreen
 import com.usagecontrol.feature.notifications.screener.ScreenerSheet
@@ -57,17 +59,22 @@ class MainActivity : ComponentActivity() {
     /** Open Screener request from a `doorman://screener` link; null when the sheet is closed. */
     private var screenerRequest by mutableStateOf<ScreenerRequest?>(null)
 
+    /** Open Archive request (nonce) from a `doorman://archive` link (daily digest); null when handled. */
+    private var archiveRequest by mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         startMonitoringServices()
         // Only a fresh launch reads the link; a recreate must not reopen a sheet the user closed.
-        if (savedInstanceState == null) handleScreenerLink(intent)
+        if (savedInstanceState == null) handleLink(intent)
         setContent {
             DoormanTheme {
                 UsageControlAppContent(
                     screenerRequest = screenerRequest,
                     onScreenerDismissed = { screenerRequest = null },
+                    archiveRequest = archiveRequest,
+                    onArchiveOpened = { archiveRequest = null },
                 )
             }
         }
@@ -76,6 +83,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleLink(intent)
+    }
+
+    private fun handleLink(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW && ArchiveLink.matches(intent.data)) {
+            Log.i("Digest", "archive link opened")
+            archiveRequest = System.nanoTime()
+            return
+        }
         handleScreenerLink(intent)
     }
 
@@ -105,6 +121,8 @@ data class ScreenerRequest(val packageName: String?, val nonce: Long)
 fun UsageControlAppContent(
     screenerRequest: ScreenerRequest? = null,
     onScreenerDismissed: () -> Unit = {},
+    archiveRequest: Long? = null,
+    onArchiveOpened: () -> Unit = {},
     viewModel: MainViewModel = hiltViewModel(),
 ) {
     val startDestination by viewModel.startDestination.collectAsStateWithLifecycle()
@@ -221,7 +239,16 @@ fun UsageControlAppContent(
                     NowScreen(onOpenArchive = { navController.navigate(AppRoutes.ARCHIVE) { launchSingleTop = true } })
                 }
                 composable(AppRoutes.ARCHIVE) {
-                    ArchiveScreen(onNavigateBack = { navController.popBackStack() })
+                    ArchiveScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenKeyword = { keyword -> navController.navigate(AppRoutes.keyword(keyword)) },
+                    )
+                }
+                composable(
+                    route = AppRoutes.KEYWORD,
+                    arguments = listOf(navArgument("keyword") { type = NavType.StringType }),
+                ) {
+                    KeywordScreen(onNavigateBack = { navController.popBackStack() })
                 }
                 composable(AppScreen.APPS.route) {
                     AppsScreen(
@@ -304,6 +331,13 @@ fun UsageControlAppContent(
                 }
             }
         }
+    }
+
+    // Digest tap: open the Archive once the main graph is showing; onboarding is not interrupted.
+    LaunchedEffect(archiveRequest, startDestination) {
+        if (archiveRequest == null || startDestination != "main") return@LaunchedEffect
+        navController.navigate(AppRoutes.ARCHIVE) { launchSingleTop = true }
+        onArchiveOpened()
     }
 
     // The Screener floats over whatever screen is showing (R014).

@@ -47,6 +47,15 @@ class LaneRepository @Inject constructor(
         return true
     }
 
+    /** Replaces a lane's breakthroughs (breakthroughsJson); false when the lane does not exist. */
+    suspend fun setBreakthroughs(laneId: Long, breakthroughsJson: String): Boolean {
+        val lane = laneDao.getById(laneId) ?: return false
+        if (lane.breakthroughsJson == breakthroughsJson) return true
+        laneDao.update(lane.copy(breakthroughsJson = breakthroughsJson))
+        Log.i(TAG, "breakthroughs set lane=$laneId json=$breakthroughsJson")
+        return true
+    }
+
     /**
      * Deletes a custom lane; default lanes are kept. Routes pointing at it fall back
      * to the app/category default on next resolution.

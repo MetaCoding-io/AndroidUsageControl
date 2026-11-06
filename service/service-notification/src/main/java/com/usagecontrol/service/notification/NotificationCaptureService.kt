@@ -144,6 +144,7 @@ class NotificationCaptureService : NotificationListenerService() {
         val notification = sbn.notification ?: return
         val key = sbn.key
         if (ScreenerMapping.isOwnScreenerPost(sbn.packageName, notification.channelId, packageName)) return
+        if (DigestMapping.isOwnDigestPost(sbn.packageName, notification.channelId, packageName)) return
         // Loop guard: Doorman's own mirrors and lane summaries are never captured or re-mirrored.
         if (MirrorLifecycle.isOwnMirrorPost(sbn.packageName, notification.channelId, packageName)) return
 
@@ -382,6 +383,7 @@ class NotificationCaptureService : NotificationListenerService() {
     private suspend fun handleRemoved(sbn: StatusBarNotification, reason: Int) {
         val key = sbn.key
         val reasonName = CaptureMapping.removalReasonName(reason)
+        if (DigestMapping.isOwnDigestPost(sbn.packageName, sbn.notification?.channelId, packageName)) return
         if (MirrorLifecycle.isOwnMirrorPost(sbn.packageName, sbn.notification?.channelId, packageName)) {
             handleMirrorRemoved(sbn, reasonName)
             return

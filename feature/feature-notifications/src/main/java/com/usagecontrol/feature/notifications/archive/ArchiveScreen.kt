@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +61,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ArchiveScreen(
     onNavigateBack: () -> Unit,
+    onOpenKeyword: (String) -> Unit = {},
     viewModel: ArchiveViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -102,7 +105,7 @@ fun ArchiveScreen(
                     }
                 },
             )
-            ArchiveList(state, viewModel)
+            ArchiveList(state, viewModel, onOpenKeyword)
         }
         SnackbarHost(
             hostState = snackbarHostState,
@@ -112,7 +115,7 @@ fun ArchiveScreen(
 }
 
 @Composable
-private fun ArchiveList(state: ArchiveUiState, viewModel: ArchiveViewModel) {
+private fun ArchiveList(state: ArchiveUiState, viewModel: ArchiveViewModel, onOpenKeyword: (String) -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("archive_list"),
         contentPadding = PaddingValues(bottom = 16.dp),
@@ -156,6 +159,7 @@ private fun ArchiveList(state: ArchiveUiState, viewModel: ArchiveViewModel) {
                 restoring = state.restoring,
                 onToggle = { viewModel.toggleSelected(row.record.id) },
                 onRestore = { viewModel.restore(row.record.id) },
+                onOpenKeyword = onOpenKeyword,
             )
         }
 
@@ -180,6 +184,7 @@ private fun ArchiveRow(
     restoring: Boolean,
     onToggle: () -> Unit,
     onRestore: () -> Unit,
+    onOpenKeyword: (String) -> Unit,
 ) {
     val record = row.record
     Row(
@@ -209,6 +214,20 @@ private fun ArchiveRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 12.dp).testTag("archive_reason"),
             )
+            if (row.keywords.isNotEmpty() && !selecting) {
+                Row(
+                    modifier = Modifier.padding(start = 8.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    row.keywords.forEach { keyword ->
+                        AssistChip(
+                            onClick = { onOpenKeyword(keyword) },
+                            label = { Text(keyword, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.height(28.dp).testTag("archive_keyword"),
+                        )
+                    }
+                }
+            }
         }
         IconButton(
             onClick = onRestore,

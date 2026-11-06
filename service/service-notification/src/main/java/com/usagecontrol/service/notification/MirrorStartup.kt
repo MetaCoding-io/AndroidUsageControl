@@ -15,9 +15,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * App-start wiring for mirrors (R014): schedules the decay safety-net pass and keeps the
- * per-lane mirror channels in step with the lanes table (rename, recolour, policy change,
- * delete). Call [start] once from Application.onCreate.
+ * App-start wiring for mirrors (R014): schedules the decay safety-net pass and the daily
+ * digest (R016), and keeps the per-lane mirror channels in step with the lanes table
+ * (rename, recolour, policy change, delete). Call [start] once from Application.onCreate.
  */
 @Singleton
 class MirrorStartup @Inject constructor(
@@ -38,6 +38,11 @@ class MirrorStartup @Inject constructor(
         } catch (e: IllegalStateException) {
             // WorkManager not initialised (e.g. a test Application); decay still runs from capture scheduling.
             Log.w(TAG, "decay periodic pass not scheduled", e)
+        }
+        try {
+            DigestWorker.schedule(context)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "daily digest not scheduled", e)
         }
         scope.launch {
             laneRepository.lanes

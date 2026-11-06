@@ -67,6 +67,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="doorman" android:host="batch" />
             </intent-filter>
+            <!-- Daily digest Open (doorman://archive, ArchiveLink) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="doorman" android:host="archive" />
+            </intent-filter>
         </activity>
 
         <!-- UsageControlApp supplies WorkManager's Configuration (HiltWorkerFactory),

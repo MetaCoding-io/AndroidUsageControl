@@ -28,9 +28,13 @@ object AppRoutes {
     const val APP_PROFILE = "apps/{packageName}"
     const val LANE_EDITOR = "lanes/{laneId}"
     const val ARCHIVE = "archive"
+    const val KEYWORD = "archive/keyword/{keyword}"
 
     /** Package names are [A-Za-z0-9_.], but encode anyway so a bad value can't break the route. */
     fun appProfile(packageName: String): String = "apps/${Uri.encode(packageName)}"
+
+    /** Keywords are free text from notifications, so always encode. */
+    fun keyword(keyword: String): String = "archive/keyword/${Uri.encode(keyword)}"
 
     /** Lane id 0 opens the editor for a new lane. */
     fun laneEditor(laneId: Long): String = "lanes/$laneId"
