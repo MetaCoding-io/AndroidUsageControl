@@ -20,6 +20,9 @@ rootProject.name = "AndroidUsageControl"
 
 include(":app")
 
+// Dev tools (not shipped)
+include(":tools:reply-probe")
+
 // Core modules
 include(":core:core-common")
 include(":core:core-model")
