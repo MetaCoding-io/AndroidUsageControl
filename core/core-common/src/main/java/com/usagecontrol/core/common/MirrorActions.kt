@@ -36,4 +36,28 @@ interface MirrorActions {
      * delivers its held rows immediately.
      */
     suspend fun onLaneScheduleChanged(laneId: Long)
+
+    /** Outcome of [snooze]. */
+    enum class SnoozeResult {
+        /** The mirror was cancelled and the row is held until the chosen time. */
+        SNOOZED,
+
+        /** No history row with that id. */
+        NOT_FOUND,
+
+        /** The time is in the past, too soon, or more than a week away. */
+        INVALID_TIME,
+
+        /** The row is not currently shown as a Doorman mirror. */
+        NOT_MIRRORED,
+
+        /** The snooze could not be stored. */
+        FAILED,
+    }
+
+    /**
+     * Snooze until a time (R015): cancels the row's Doorman mirror, holds the row (SNOOZED)
+     * until [untilMillis] and arms an alarm that re-posts it as a mirror then.
+     */
+    suspend fun snooze(recordId: Long, untilMillis: Long): SnoozeResult
 }

@@ -197,4 +197,14 @@ class BatchSchedulePolicyTest {
         assertEquals(emptyList<LocalTime>(), BatchSchedulePolicy.parseBatchTimes("09:00"))
         assertEquals(listOf(t(7)), BatchSchedulePolicy.parseBatchTimes("""["25:00","07:00","noon",12,"12:60"]"""))
     }
+
+    @Test
+    fun deliverEarlyAt_usesGivenDueTimeNotHeldSince() {
+        val dueAt = 10_000_000L
+        val m = 60_000L
+        assertFalse(BatchSchedulePolicy.deliverEarlyAt(BreakpointEvent.ScreenOff, dueAt, dueAt - 1).deliver)
+        assertTrue(BatchSchedulePolicy.deliverEarlyAt(BreakpointEvent.ScreenOff, dueAt, dueAt).deliver)
+        assertFalse(BatchSchedulePolicy.deliverEarlyAt(BreakpointEvent.Tick, dueAt, dueAt + 29 * m, 30).deliver)
+        assertEquals("max-delay", BatchSchedulePolicy.deliverEarlyAt(BreakpointEvent.Tick, dueAt, dueAt + 30 * m, 30).reason)
+    }
 }

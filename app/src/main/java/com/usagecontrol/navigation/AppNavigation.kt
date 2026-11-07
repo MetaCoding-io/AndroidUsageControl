@@ -29,12 +29,17 @@ object AppRoutes {
     const val LANE_EDITOR = "lanes/{laneId}"
     const val ARCHIVE = "archive"
     const val KEYWORD = "archive/keyword/{keyword}"
+    const val HELD = "batch/{laneId}"
+    const val STATS = "stats"
 
     /** Package names are [A-Za-z0-9_.], but encode anyway so a bad value can't break the route. */
     fun appProfile(packageName: String): String = "apps/${Uri.encode(packageName)}"
 
     /** Keywords are free text from notifications, so always encode. */
     fun keyword(keyword: String): String = "archive/keyword/${Uri.encode(keyword)}"
+
+    /** A Batched lane's held notifications (batch summary Open). */
+    fun held(laneId: Long): String = "batch/$laneId"
 
     /** Lane id 0 opens the editor for a new lane. */
     fun laneEditor(laneId: Long): String = "lanes/$laneId"

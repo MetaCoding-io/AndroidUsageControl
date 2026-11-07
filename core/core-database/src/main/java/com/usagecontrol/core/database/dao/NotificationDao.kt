@@ -397,6 +397,44 @@ interface NotificationDao {
 
     // -- Batching (R014, S03) --
 
+    // -- Mirror snooze (R015) --
+
+    /** Snooze a mirrored row until [until]: mirror gone, no decay, re-posted by the snooze alarm. */
+    @Query("UPDATE notifications SET mirrorId = NULL, mirrorState = 'SNOOZED', heldUntil = :until, decayAt = NULL WHERE id = :id")
+    suspend fun setSnoozed(id: Long, until: Long): Int
+
+    /** Snoozed rows whose time has come, oldest snooze first. */
+    @Query("SELECT * FROM notifications WHERE mirrorState = 'SNOOZED' AND heldUntil <= :now ORDER BY heldUntil ASC LIMIT :limit")
+    suspend fun dueSnoozed(now: Long, limit: Int = 200): List<NotificationEntity>
+
+    /** Earliest pending snooze end, or null when nothing is snoozed. */
+    @Query("SELECT MIN(heldUntil) FROM notifications WHERE mirrorState = 'SNOOZED'")
+    suspend fun nextSnoozedUntil(): Long?
+
+    @Query("SELECT COUNT(*) FROM notifications WHERE mirrorState = 'SNOOZED'")
+    suspend fun snoozedCount(): Int
+
+    /** A snoozed row came back as mirror [mirrorId]; only SNOOZED rows change. */
+    @Query("""
+        UPDATE notifications SET mirrorId = :mirrorId, mirrorState = 'MIRRORED', heldUntil = NULL, decayAt = :decayAt
+        WHERE id = :id AND mirrorState = 'SNOOZED'
+    """)
+    suspend fun markUnsnoozed(id: Long, mirrorId: Int, decayAt: Long?): Int
+
+    /** A Batched lane's held rows as a live list (batch summary Open). */
+    @Query("SELECT * FROM notifications WHERE mirrorState = 'HELD' AND laneId = :laneId ORDER BY timestamp DESC LIMIT :limit")
+    fun heldForLaneFlow(laneId: Long, limit: Int = 500): Flow<List<NotificationEntity>>
+
+    // -- Stats (R007) --
+
+    /** Captured notifications since [since] for the Stats dashboard; Doorman's own posts and summaries excluded. */
+    @Query("""
+        SELECT timestamp, packageName, appName, laneId FROM notifications
+        WHERE timestamp >= :since AND isGroupSummary = 0 AND isOngoing = 0 AND packageName != :ownPackage
+        ORDER BY timestamp ASC
+    """)
+    fun statsEventsFlow(since: Long, ownPackage: String): Flow<List<StatsEventRow>>
+
     /** Hold a row for its Batched lane: original cancelled, no mirror, delivery due at [heldUntil]. */
     @Query("UPDATE notifications SET mirrorId = NULL, mirrorState = 'HELD', heldUntil = :heldUntil, decayAt = NULL WHERE id = :id")
     suspend fun setHeld(id: Long, heldUntil: Long): Int
@@ -606,4 +644,11 @@ data class ActionBreakdownRow(
     val autoDismissed: Int,
     val pending: Int,
     val total: Int,
+)
+
+data class StatsEventRow(
+    val timestamp: Long,
+    val packageName: String,
+    val appName: String,
+    val laneId: Long?,
 )

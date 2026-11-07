@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import com.usagecontrol.core.common.SnoozeLink
 import com.usagecontrol.core.database.entity.NotificationEntity
 import com.usagecontrol.core.model.Lane
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -127,7 +128,7 @@ class MirrorPoster @Inject constructor(
             .setCustomContentView(null)
             .setCustomBigContentView(null)
             .setCustomHeadsUpContentView(null)
-            .setActions(*mirrorActions(entity, original, mirrorId, sourceKey).toTypedArray())
+            .setActions(*withSnooze(mirrorActions(entity, original, mirrorId, sourceKey), entity, mirrorId).toTypedArray())
             .addExtras(Bundle().apply {
                 putString(MirrorMapping.EXTRA_SOURCE_KEY, sourceKey)
                 putLong(MirrorMapping.EXTRA_SOURCE_ROW_ID, entity.id)
@@ -285,6 +286,25 @@ class MirrorPoster @Inject constructor(
         return result.take(MAX_ACTIONS)
     }
 
+    /**
+     * Adds Doorman's Snooze action (R015) after the original's actions, keeping within
+     * [MAX_ACTIONS]: it opens the Snooze picker for the source row.
+     */
+    private fun withSnooze(actions: List<Notification.Action>, entity: NotificationEntity, mirrorId: Int): List<Notification.Action> {
+        if (entity.id <= 0) return actions
+        val intent = Intent(Intent.ACTION_VIEW, SnoozeLink.uri(entity.id))
+            .setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)
+        val pending = PendingIntent.getActivity(
+            context,
+            SnoozeMapping.actionRequestCode(mirrorId),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val snooze = Notification.Action.Builder(null as Icon?, SNOOZE_LABEL, pending).build()
+        return actions.take(MAX_ACTIONS - 1) + snooze
+    }
+
     private fun proxyReply(
         entity: NotificationEntity,
         action: Notification.Action,
@@ -381,6 +401,7 @@ class MirrorPoster @Inject constructor(
     companion object {
         private const val TAG = "Mirror"
         private const val MAX_ACTIONS = 3
+        private const val SNOOZE_LABEL = "Snooze"
         private val FALLBACK_SMALL_ICON = android.R.drawable.stat_notify_chat
     }
 }

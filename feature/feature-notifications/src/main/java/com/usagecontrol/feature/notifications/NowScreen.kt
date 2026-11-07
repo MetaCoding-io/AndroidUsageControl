@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -76,7 +77,11 @@ import java.util.Calendar
 
 /** The daily Now stream: hero count, context strip, search, time sections and recently dismissed. */
 @Composable
-fun NowScreen(onOpenArchive: () -> Unit = {}, viewModel: NowViewModel = hiltViewModel()) {
+fun NowScreen(
+    onOpenArchive: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
+    viewModel: NowViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -120,6 +125,7 @@ fun NowScreen(onOpenArchive: () -> Unit = {}, viewModel: NowViewModel = hiltView
             onQueryChange = viewModel::setQuery,
             onDeliverBatch = viewModel::deliverBatch,
             onOpenArchive = onOpenArchive,
+            onOpenStats = onOpenStats,
             rowActions = RowActions(
                 onOpen = viewModel::open,
                 onArchive = viewModel::archive,
@@ -159,6 +165,7 @@ private fun NowContent(
     onQueryChange: (String) -> Unit,
     onDeliverBatch: (Long) -> Unit,
     onOpenArchive: () -> Unit,
+    onOpenStats: () -> Unit,
     rowActions: RowActions,
 ) {
     var expandedBundles by remember { mutableStateOf(emptySet<String>()) }
@@ -266,12 +273,21 @@ private fun NowContent(
         }
 
         item(key = "archive_link") {
-            TextButton(
-                onClick = onOpenArchive,
-                modifier = Modifier.padding(horizontal = 4.dp).testTag("now_open_archive"),
-            ) {
-                Icon(Icons.Default.Archive, contentDescription = null)
-                Text("Browse archive", modifier = Modifier.padding(start = 8.dp))
+            Row {
+                TextButton(
+                    onClick = onOpenArchive,
+                    modifier = Modifier.padding(horizontal = 4.dp).testTag("now_open_archive"),
+                ) {
+                    Icon(Icons.Default.Archive, contentDescription = null)
+                    Text("Browse archive", modifier = Modifier.padding(start = 8.dp))
+                }
+                TextButton(
+                    onClick = onOpenStats,
+                    modifier = Modifier.padding(horizontal = 4.dp).testTag("now_open_stats"),
+                ) {
+                    Icon(Icons.Default.BarChart, contentDescription = null)
+                    Text("Stats", modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
     }

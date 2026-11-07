@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":core:core-common"))
     implementation(project(":core:core-model"))
     implementation(project(":core:core-database"))
+    implementation(project(":core:core-rules"))
     implementation(project(":core:core-ui"))
     implementation(project(":service:service-notification"))
 
@@ -28,6 +29,7 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.androidx.activity.compose)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.hilt.android)

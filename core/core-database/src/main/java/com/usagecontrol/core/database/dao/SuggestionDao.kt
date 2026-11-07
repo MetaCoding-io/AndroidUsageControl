@@ -38,5 +38,5 @@ interface SuggestionDao {
     suspend fun countPending(packageName: String, type: String): Int
 
     @Query("DELETE FROM suggestions WHERE createdAt < :beforeTimestamp AND status != 'PENDING'")
-    suspend fun deleteResolved(beforeTimestamp: Long)
+    suspend fun deleteResolved(beforeTimestamp: Long): Int
 }

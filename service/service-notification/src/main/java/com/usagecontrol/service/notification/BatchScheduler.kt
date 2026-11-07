@@ -128,6 +128,7 @@ class BatchScheduler @Inject constructor(
     @InstallIn(SingletonComponent::class)
     interface SchedulerEntryPoint {
         fun batchScheduler(): BatchScheduler
+        fun mirrorSnoozer(): MirrorSnoozer
     }
 
     companion object {
@@ -139,19 +140,25 @@ class BatchScheduler @Inject constructor(
         private val broadcastScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /**
-         * Runs [rescheduleAll] from a manifest receiver (boot, clock change, exact-alarm
+         * Runs [rescheduleAll] (and the mirror snooze re-arm) from a manifest receiver (boot, clock change, exact-alarm
          * permission change, app update), keeping the broadcast alive until it finishes.
          */
         fun rescheduleFromBroadcast(receiver: BroadcastReceiver, context: Context, reason: String, recomputeTimes: Boolean) {
-            val scheduler = EntryPointAccessors
-                .fromApplication(context.applicationContext, SchedulerEntryPoint::class.java)
-                .batchScheduler()
+            val deps = EntryPointAccessors.fromApplication(context.applicationContext, SchedulerEntryPoint::class.java)
+            val scheduler = deps.batchScheduler()
+            val snoozer = deps.mirrorSnoozer()
             val pending = receiver.goAsync()
             broadcastScope.launch {
                 try {
                     scheduler.rescheduleAll(reason, recomputeTimes)
                 } catch (e: Exception) {
                     Log.e(TAG, "rescheduleAll failed reason=$reason", e)
+                }
+                try {
+                    // Mirror snoozes (R015) share the lifecycle; their ends are absolute, so only re-arm.
+                    snoozer.rescheduleAll(reason)
+                } catch (e: Exception) {
+                    Log.e(TAG, "snooze rescheduleAll failed reason=$reason", e)
                 } finally {
                     pending.finish()
                 }
@@ -160,7 +167,7 @@ class BatchScheduler @Inject constructor(
     }
 }
 
-/** Re-arms batch alarms after a clock/time-zone change, exact-alarm permission change or app update. */
+/** Re-arms batch and mirror snooze alarms after a clock/time-zone change, exact-alarm permission change or app update. */
 class BatchRescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return

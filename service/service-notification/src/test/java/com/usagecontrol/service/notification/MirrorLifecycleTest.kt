@@ -50,6 +50,20 @@ class MirrorLifecycleTest {
     }
 
     @Test
+    fun isOwnMirrorPost_batchSummaryChannel_isOwn() {
+        assertTrue(MirrorLifecycle.isOwnMirrorPost(own, "doorman_batch_3", own))
+        assertFalse("other app on a lookalike batch channel", MirrorLifecycle.isOwnMirrorPost("com.evil", "doorman_batch_3", own))
+        assertFalse(MirrorLifecycle.isOwnMirrorPost(own, "doorman_batch_", own))
+    }
+
+    @Test
+    fun sourceRemoval_listenerCancelOfHeldRow_keepsRowLive() {
+        // Doorman cancelled the original to hold it for a batch: not a dismissal.
+        assertEquals(SourceRemoval.KEEP_AS_MIRROR, MirrorLifecycle.sourceRemoval("LISTENER_CANCEL", "HELD"))
+        assertEquals(SourceRemoval.RECORD_REMOVED, MirrorLifecycle.sourceRemoval("APP_CANCEL", "HELD"))
+    }
+
+    @Test
     fun userMirrorRemoval_onlyUserReasonsOnMirrorIds() {
         val mirrorId = MirrorMapping.mirrorIdFor("0|com.app|1|null|10001")
         assertTrue(MirrorLifecycle.isUserMirrorRemoval(mirrorId, "CANCEL"))

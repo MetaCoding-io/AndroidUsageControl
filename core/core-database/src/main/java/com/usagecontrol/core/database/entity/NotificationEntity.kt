@@ -67,7 +67,7 @@ data class NotificationEntity(
     val mirrorId: Int? = null,
     val mirrorState: String? = null,
     val decayAt: Long? = null,
-    // v7: batching; heldUntil = scheduled batch delivery while HELD, deliveredAt = when a held row was delivered
+    // v7: batching; heldUntil = scheduled batch delivery while HELD (or snooze end while SNOOZED), deliveredAt = when a held row was delivered
     val heldUntil: Long? = null,
     val deliveredAt: Long? = null,
 )
@@ -84,7 +84,13 @@ enum class MirrorState {
     HELD,
 
     /** Held row delivered as a mirror at a batch (or Deliver all). */
-    DELIVERED;
+    DELIVERED,
+
+    /**
+     * Mirror snoozed by the user until heldUntil (R015): mirror cancelled, re-posted as a
+     * mirror when the snooze alarm fires. Kept apart from HELD so batch rescheduling never moves it.
+     */
+    SNOOZED;
 
     companion object {
         fun fromName(name: String?): MirrorState? = entries.firstOrNull { it.name == name }

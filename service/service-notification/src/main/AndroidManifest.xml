@@ -24,7 +24,11 @@
         <receiver
             android:name="com.usagecontrol.service.notification.BatchActionReceiver"
             android:exported="false" />
-        <!-- Re-arm batch alarms after clock / time-zone / exact-alarm permission changes and updates
+        <!-- Mirror snooze alarm (explicit, immutable in-app PendingIntent from MirrorSnoozer) -->
+        <receiver
+            android:name="com.usagecontrol.service.notification.SnoozeAlarmReceiver"
+            android:exported="false" />
+        <!-- Re-arm batch and snooze alarms after clock / time-zone / exact-alarm permission changes and updates
              (system broadcasts reach non-exported receivers) -->
         <receiver
             android:name="com.usagecontrol.service.notification.BatchRescheduleReceiver"

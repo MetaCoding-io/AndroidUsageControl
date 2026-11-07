@@ -68,6 +68,7 @@ class NotificationCaptureService : NotificationListenerService() {
     @Inject lateinit var mirrorPoster: MirrorPoster
     @Inject lateinit var batchScheduler: BatchScheduler
     @Inject lateinit var batchDelivery: BatchDelivery
+    @Inject lateinit var mirrorSnoozer: MirrorSnoozer
 
     /** Screen-off is the batching breakpoint: a due batch lands when the phone is put down. */
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -111,6 +112,7 @@ class NotificationCaptureService : NotificationListenerService() {
         scope.launch { reconcile() }
         // Alarms are lost on force-stop and update; the listener rebinding is the first chance to re-arm.
         scope.launch { batchScheduler.rescheduleAll("listener-connected", recomputeTimes = false) }
+        scope.launch { mirrorSnoozer.rescheduleAll("listener-connected") }
     }
 
     override fun onListenerDisconnected() {
@@ -222,7 +224,7 @@ class NotificationCaptureService : NotificationListenerService() {
                     Log.i(MIRROR_TAG, "cancelled stale mirror id=$oldMirror row=${entity.id}: now ${decision.reason}")
                 }
                 // A held row whose update now passes (breakthrough, re-route) is shown as-is, not batched too.
-                if (previous?.mirrorState == MirrorState.HELD.name) {
+                if (previous?.mirrorState == MirrorState.HELD.name || previous?.mirrorState == MirrorState.SNOOZED.name) {
                     notificationDao.setMirror(entity.id, null, MirrorState.NONE.name, null)
                     Log.i(BATCH_TAG, "released hold row=${entity.id}: now ${decision.reason}")
                 }

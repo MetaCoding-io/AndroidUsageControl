@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +28,7 @@ import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.usagecontrol.core.common.ArchiveLink
+import com.usagecontrol.core.common.BatchLink
 import com.usagecontrol.core.common.ScreenerLink
 import com.usagecontrol.core.ui.theme.DoormanTheme
 import com.usagecontrol.feature.learning.LearningScreen
@@ -36,11 +38,14 @@ import com.usagecontrol.feature.notifications.NowScreen
 import com.usagecontrol.feature.notifications.apps.AppProfileScreen
 import com.usagecontrol.feature.notifications.archive.ArchiveScreen
 import com.usagecontrol.feature.notifications.archive.KeywordScreen
+import com.usagecontrol.feature.notifications.held.HeldScreen
+import com.usagecontrol.feature.notifications.stats.StatsScreen
 import com.usagecontrol.feature.notifications.apps.AppsScreen
 import com.usagecontrol.feature.notifications.lanes.LaneEditorScreen
 import com.usagecontrol.feature.notifications.screener.ScreenerSheet
 import com.usagecontrol.feature.onboarding.FeatureTourScreen
 import com.usagecontrol.feature.onboarding.PermissionWalkthroughScreen
+import com.usagecontrol.feature.onboarding.PermissionWalkthroughViewModel
 import com.usagecontrol.feature.onboarding.QuickSetupScreen
 import com.usagecontrol.feature.onboarding.WelcomeScreen
 import com.usagecontrol.feature.rules.RuleEditorScreen
@@ -62,6 +67,9 @@ class MainActivity : ComponentActivity() {
     /** Open Archive request (nonce) from a `doorman://archive` link (daily digest); null when handled. */
     private var archiveRequest by mutableStateOf<Long?>(null)
 
+    /** Open held items for a lane from a `doorman://batch/<laneId>` link (batch summary Open); null when handled. */
+    private var heldRequest by mutableStateOf<HeldRequest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -75,6 +83,8 @@ class MainActivity : ComponentActivity() {
                     onScreenerDismissed = { screenerRequest = null },
                     archiveRequest = archiveRequest,
                     onArchiveOpened = { archiveRequest = null },
+                    heldRequest = heldRequest,
+                    onHeldOpened = { heldRequest = null },
                 )
             }
         }
@@ -90,6 +100,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_VIEW && ArchiveLink.matches(intent.data)) {
             Log.i("Digest", "archive link opened")
             archiveRequest = System.nanoTime()
+            return
+        }
+        if (intent?.action == Intent.ACTION_VIEW && BatchLink.matches(intent.data)) {
+            val laneId = BatchLink.laneId(intent.data)
+            Log.i("Batch", "batch link opened lane=$laneId")
+            if (laneId != null) heldRequest = HeldRequest(laneId, System.nanoTime())
             return
         }
         handleScreenerLink(intent)
@@ -113,6 +129,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Open a Batched lane's held items; [nonce] makes a repeat Open for the same lane a new request. */
+data class HeldRequest(val laneId: Long, val nonce: Long)
+
 /** A Screener sheet open request; [nonce] makes a repeat tap for the same app a new request. */
 data class ScreenerRequest(val packageName: String?, val nonce: Long)
 
@@ -123,6 +142,8 @@ fun UsageControlAppContent(
     onScreenerDismissed: () -> Unit = {},
     archiveRequest: Long? = null,
     onArchiveOpened: () -> Unit = {},
+    heldRequest: HeldRequest? = null,
+    onHeldOpened: () -> Unit = {},
     viewModel: MainViewModel = hiltViewModel(),
 ) {
     val startDestination by viewModel.startDestination.collectAsStateWithLifecycle()
@@ -136,6 +157,8 @@ fun UsageControlAppContent(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    // Deep links wait until the main graph is showing (after onboarding completes or is skipped).
+    val inMainGraph = navBackStackEntry?.destination?.parent?.route == "main"
 
     // Bottom bar + top bar only on the three tab routes; settings/rules/tour/etc. are pushed screens
     val currentTab = AppScreen.entries.firstOrNull { it.route == currentRoute }
@@ -147,6 +170,14 @@ fun UsageControlAppContent(
                 TopAppBar(
                     title = { Text(stringResource(currentTab.labelRes)) },
                     actions = {
+                        if (currentTab == AppScreen.NOW) {
+                            IconButton(
+                                modifier = Modifier.testTag("now_stats"),
+                                onClick = { navController.navigate(AppRoutes.STATS) { launchSingleTop = true } },
+                            ) {
+                                Icon(Icons.Default.BarChart, contentDescription = "Stats")
+                            }
+                        }
                         IconButton(
                             modifier = Modifier.testTag("settings_gear"),
                             onClick = {
@@ -194,21 +225,28 @@ fun UsageControlAppContent(
             // Onboarding nested graph -- removed from back stack on completion/skip
             navigation(startDestination = "onboarding/welcome", route = "onboarding") {
                 composable("onboarding/welcome") {
+                    // D007: onboarding_complete is written only by PermissionWalkthroughViewModel, so Skip goes through it.
+                    val onboarding: PermissionWalkthroughViewModel = hiltViewModel()
                     WelcomeScreen(
                         onGetStarted = { navController.navigate("onboarding/tour") },
                         onSkip = {
-                            navController.navigate("main") {
-                                popUpTo("onboarding") { inclusive = true }
+                            onboarding.skipOnboarding {
+                                navController.navigate("main") {
+                                    popUpTo("onboarding") { inclusive = true }
+                                }
                             }
                         },
                     )
                 }
                 composable("onboarding/tour") {
+                    val onboarding: PermissionWalkthroughViewModel = hiltViewModel()
                     FeatureTourScreen(
                         onNext = { navController.navigate("onboarding/permissions") },
                         onSkip = {
-                            navController.navigate("main") {
-                                popUpTo("onboarding") { inclusive = true }
+                            onboarding.skipOnboarding {
+                                navController.navigate("main") {
+                                    popUpTo("onboarding") { inclusive = true }
+                                }
                             }
                         },
                     )
@@ -236,7 +274,19 @@ fun UsageControlAppContent(
             // Main app nested graph -- startDestination is the Now tab
             navigation(startDestination = AppScreen.NOW.route, route = "main") {
                 composable(AppScreen.NOW.route) {
-                    NowScreen(onOpenArchive = { navController.navigate(AppRoutes.ARCHIVE) { launchSingleTop = true } })
+                    NowScreen(
+                        onOpenArchive = { navController.navigate(AppRoutes.ARCHIVE) { launchSingleTop = true } },
+                        onOpenStats = { navController.navigate(AppRoutes.STATS) { launchSingleTop = true } },
+                    )
+                }
+                composable(AppRoutes.STATS) {
+                    StatsScreen(onNavigateBack = { navController.popBackStack() })
+                }
+                composable(
+                    route = AppRoutes.HELD,
+                    arguments = listOf(navArgument("laneId") { type = NavType.LongType }),
+                ) {
+                    HeldScreen(onNavigateBack = { navController.popBackStack() })
                 }
                 composable(AppRoutes.ARCHIVE) {
                     ArchiveScreen(
@@ -334,10 +384,18 @@ fun UsageControlAppContent(
     }
 
     // Digest tap: open the Archive once the main graph is showing; onboarding is not interrupted.
-    LaunchedEffect(archiveRequest, startDestination) {
-        if (archiveRequest == null || startDestination != "main") return@LaunchedEffect
+    LaunchedEffect(archiveRequest, inMainGraph) {
+        if (archiveRequest == null || !inMainGraph) return@LaunchedEffect
         navController.navigate(AppRoutes.ARCHIVE) { launchSingleTop = true }
         onArchiveOpened()
+    }
+
+    // Batch summary Open: the lane's held items, once the main graph is showing.
+    LaunchedEffect(heldRequest, inMainGraph) {
+        val request = heldRequest ?: return@LaunchedEffect
+        if (!inMainGraph) return@LaunchedEffect
+        navController.navigate(AppRoutes.held(request.laneId)) { launchSingleTop = true }
+        onHeldOpened()
     }
 
     // The Screener floats over whatever screen is showing (R014).

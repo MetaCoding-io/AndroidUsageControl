@@ -78,6 +78,19 @@ class PermissionWalkthroughViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Skip on Welcome / the tour: the user leaves onboarding without the walkthrough. Writes
+     * onboarding_complete here (D007: this ViewModel is its only writer) and calls [onDone]
+     * once the flag is stored, so navigating away cannot cancel the write.
+     */
+    fun skipOnboarding(onDone: () -> Unit) {
+        viewModelScope.launch {
+            onboardingRepository.setOnboardingComplete(true)
+            _state.update { it.copy(isComplete = true) }
+            onDone()
+        }
+    }
+
     private fun autoAdvancePastGranted() {
         // Skip already-granted steps on init (e.g., app killed and relaunched mid-walkthrough)
         val states = _state.value.permissionStates

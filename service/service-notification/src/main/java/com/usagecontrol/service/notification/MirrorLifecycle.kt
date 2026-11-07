@@ -40,7 +40,7 @@ object MirrorLifecycle {
 
     fun sourceRemoval(reasonName: String, mirrorState: String?): SourceRemoval = when {
         reasonName !in LISTENER_REASONS -> SourceRemoval.RECORD_REMOVED
-        mirrorState in SHOWN_STATES || mirrorState == HELD_STATE -> SourceRemoval.KEEP_AS_MIRROR
+        mirrorState in SHOWN_STATES || mirrorState == HELD_STATE || mirrorState == SnoozeMapping.SNOOZED_STATE -> SourceRemoval.KEEP_AS_MIRROR
         mirrorState == "BLOCKED" -> SourceRemoval.RECORD_BLOCKED
         else -> SourceRemoval.RECORD_REMOVED
     }

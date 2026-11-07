@@ -88,6 +88,22 @@
                 tools:node="remove" />
         </provider>
 
+        <!-- Mirror Snooze picker (doorman://snooze/{rowId}, SnoozeLink); opened only by Doorman's
+             own immutable PendingIntent on a mirror's Snooze action -->
+        <activity
+            android:name=".snooze.SnoozeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.Doorman.Snooze">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="doorman" android:host="snooze" />
+            </intent-filter>
+        </activity>
+
         <!-- Screen Time Block Overlay -->
         <activity
             android:name="com.usagecontrol.feature.screentime.BlockOverlayActivity"

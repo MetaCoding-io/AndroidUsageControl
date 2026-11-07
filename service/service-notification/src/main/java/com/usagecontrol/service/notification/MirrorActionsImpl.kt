@@ -29,6 +29,7 @@ class MirrorActionsImpl @Inject constructor(
     private val mirrorPoster: MirrorPoster,
     private val batchDelivery: BatchDelivery,
     private val batchScheduler: BatchScheduler,
+    private val mirrorSnoozer: MirrorSnoozer,
 ) : MirrorActions {
 
     override suspend fun restore(recordId: Long): RestoreResult = withContext(Dispatchers.IO) {
@@ -72,6 +73,9 @@ class MirrorActionsImpl @Inject constructor(
         val armed = batchScheduler.rescheduleAll("lane-edited:$laneId", recomputeTimes = true)
         Log.i(BATCH_TAG, "lane edited lane=$laneId times=${lane?.batchTimesJson}: lanes armed=$armed")
     }
+
+    override suspend fun snooze(recordId: Long, untilMillis: Long): MirrorActions.SnoozeResult =
+        mirrorSnoozer.snooze(recordId, untilMillis)
 
     private companion object {
         const val TAG = "Mirror"
