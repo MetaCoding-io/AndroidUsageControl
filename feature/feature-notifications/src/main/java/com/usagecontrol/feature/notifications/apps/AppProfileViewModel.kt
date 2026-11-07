@@ -58,6 +58,8 @@ data class AppProfileUiState(
     val appLaneId: Long? = null,
     /** PERSON/CHANNEL routes inside this app, which override [appLaneId] for their sender. */
     val senderRoutes: List<Route> = emptyList(),
+    /** Person key to the sender's newest title, for labelling [senderRoutes]. */
+    val senderLabels: Map<String, String> = emptyMap(),
     /** This app's history per lane over the lane window, busiest first. */
     val laneHistory: List<Pair<Lane, Int>> = emptyList(),
     /** Habit-based re-screening prompt (R004), if the app qualifies. */
@@ -109,17 +111,18 @@ class AppProfileViewModel @Inject constructor(
 
     private val laneState = combine(
         laneRepository.lanes,
-        laneRepository.routesFor(packageName),
+        combine(laneRepository.routesFor(packageName), notificationDao.senderTitlesFlow(packageName), ::Pair),
         notificationDao.appLaneCountsFlow(laneSince),
         notificationDao.appQuickDismissStatsFlow(laneSince, ReScreenPromptEngine.QUICK_DISMISS_MS)
             .map { rows -> rows.filter { it.packageName == packageName } },
         combine(promptDismissed, routing, ::Pair),
-    ) { lanes, routes, laneCounts, quick, (dismissed, busy) ->
+    ) { lanes, (routes, titles), laneCounts, quick, (dismissed, busy) ->
         val laneCountsHere = laneCounts.filter { it.packageName == packageName }
         LaneSection(
             lanes = lanes,
             appLaneId = LaneLogic.appRouteLanes(routes)[packageName],
             senderRoutes = routes.filter { it.kind != RouteKind.APP },
+            senderLabels = titles.associate { it.personKey to it.title },
             laneHistory = LaneLogic.laneBreakdown(packageName, laneCountsHere, lanes),
             prompt = if (dismissed) null else LaneLogic.prompts(quick, routes, laneCountsHere, lanes).firstOrNull(),
             routing = busy,
@@ -150,6 +153,7 @@ class AppProfileViewModel @Inject constructor(
                 lanes = lane.lanes,
                 appLaneId = lane.appLaneId,
                 senderRoutes = lane.senderRoutes,
+                senderLabels = lane.senderLabels,
                 laneHistory = lane.laneHistory,
                 prompt = lane.prompt,
                 routing = lane.routing,
@@ -255,6 +259,7 @@ private data class LaneSection(
     val lanes: List<Lane>,
     val appLaneId: Long?,
     val senderRoutes: List<Route>,
+    val senderLabels: Map<String, String>,
     val laneHistory: List<Pair<Lane, Int>>,
     val prompt: ReScreenPrompt?,
     val routing: Boolean,

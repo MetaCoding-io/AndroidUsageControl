@@ -66,7 +66,7 @@ class ScreenerNotifier @Inject constructor(
         val notificationId = ScreenerMapping.notificationIdFor(target)
         val actionLanes = ScreenerMapping.actionLanes(lanes, suggestedLaneId)
         val suggested = lanes.firstOrNull { it.id == suggestedLaneId }
-        val sender = if (target.kind == RouteKind.PERSON) "${target.key} · $appName" else appName
+        val sender = if (target.kind == RouteKind.PERSON) "${title?.takeIf { it.isNotBlank() } ?: target.key} · $appName" else appName
         val preview = listOfNotNull(title?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() })
             .joinToString(": ")
 

@@ -284,7 +284,7 @@ private fun LaneSection(
         state.senderRoutes.forEach { route ->
             val lane = state.lanes.firstOrNull { it.id == route.laneId }
             Text(
-                "${if (route.kind == RouteKind.PERSON) route.key else "Channel ${route.key}"} → ${lane?.name ?: "missing lane"}",
+                "${if (route.kind == RouteKind.PERSON) state.senderLabels[route.key] ?: route.key else "Channel ${route.key}"} → ${lane?.name ?: "missing lane"}",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("lane_picker_sender_route"),
             )

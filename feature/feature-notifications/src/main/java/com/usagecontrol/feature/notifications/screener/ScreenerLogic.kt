@@ -21,7 +21,8 @@ data class UnscreenedSender(
     val id: String get() = "${kind.name}|$packageName|$key"
 
     /** "Alice · WhatsApp" for people, the app name otherwise. */
-    val displayName: String get() = if (kind == RouteKind.PERSON) "$key · $appName" else appName
+    val displayName: String get() =
+        if (kind == RouteKind.PERSON) "${sampleTitle?.takeIf { it.isNotBlank() } ?: key} · $appName" else appName
 }
 
 /** Pure Screener sheet decisions; JVM-testable. */

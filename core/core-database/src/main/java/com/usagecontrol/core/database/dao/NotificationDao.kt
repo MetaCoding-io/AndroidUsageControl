@@ -496,6 +496,18 @@ interface NotificationDao {
     """)
     suspend fun lastDeliveredAtForSender(packageName: String, personKey: String): Long?
 
+    /**
+     * Newest title per person key (Route.personKeyOf) in [packageName]: the human label for
+     * PERSON routes, whose key is often an opaque conversation shortcut id.
+     */
+    @Query("""
+        SELECT COALESCE(NULLIF(shortcutId, ''), title) AS personKey, title, MAX(timestamp) AS lastTimestamp
+        FROM notifications
+        WHERE packageName = :packageName AND title IS NOT NULL AND title != ''
+        GROUP BY personKey
+    """)
+    fun senderTitlesFlow(packageName: String): Flow<List<SenderTitleRow>>
+
     // Hour-of-day distribution of dismissed notifications per app
     @Query("""
         SELECT packageName, appName,
@@ -550,6 +562,12 @@ interface NotificationDao {
     """)
     suspend fun getActionBreakdown(sinceTimestamp: Long): ActionBreakdownRow
 }
+
+data class SenderTitleRow(
+    val personKey: String,
+    val title: String,
+    val lastTimestamp: Long,
+)
 
 data class AppInfo(
     val packageName: String,
