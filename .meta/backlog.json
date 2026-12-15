@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "project": "Doorman",
+  "repo": "MetaCoding-io/AndroidUsageControl",
+  "integration_branch": "main",
+  "production_branch": "main",
+  "last_synced": "2026-12-13",
+  "release": {
+    "current_version": "0.1.0",
+    "last_git_tag": "none",
+    "github_releases_published": 0,
+    "next_release_action": "Resolve M008 validation and proceed through M009 (Modes & SemPKM bridge) toward v1.0"
+  },
+  "lanes": {
+    "core-data": {
+      "label": "Core Data & Rules",
+      "owns": "core/core-common/, core/core-model/, core/core-database/, core/core-rules/"
+    },
+    "core-ui": {
+      "label": "Core UI & App Shell",
+      "owns": "core/core-ui/, app/ navigation, theme, M3 Expressive tokens"
+    },
+    "notif-service": {
+      "label": "Notification Service & Mirroring",
+      "owns": "service/service-notification/, tools/reply-probe/ (NLS, mirroring, batching, decay, RemoteInput)"
+    },
+    "notif-ui": {
+      "label": "Notifications, Lanes & Screener UI",
+      "owns": "feature/feature-notifications/, feature/feature-rules/, feature/feature-learning/"
+    },
+    "screentime-modes": {
+      "label": "Modes, Screen Time & Context",
+      "owns": "feature/feature-screentime/, feature/feature-lockcontrol/, service/service-usage/, service/service-context/"
+    },
+    "sempkm-bridge": {
+      "label": "SemPKM Bridge",
+      "owns": "service/service-bridge/ (opt-in INTERNET module: context push, persona switches, workflow targets)"
+    },
+    "onboarding-settings": {
+      "label": "Onboarding & Settings",
+      "owns": "feature/feature-onboarding/, feature/feature-settings/"
+    },
+    "docs-qa": {
+      "label": "Docs, Maestro & QA",
+      "owns": "docs/, .maestro/, .gsd/, README.md, PROJECT.md"
+    }
+  },
+  "items": [
+    {
+      "id": "m008-validation",
+      "priority": "P1",
+      "status": "open",
+      "source": "GSD",
+      "ref": "M008",
+      "gh_issue": null,
+      "area": "Milestones / QA",
+      "lane": "docs-qa",
+      "branch": null,
+      "title": "Resolve M008 (v0.4 Lanes) milestone validation attention items",
+      "note": "Milestone M008 is currently blocked in .gsd/STATE.md because milestone validation returned needs-attention. Review .gsd/phases/08-v0-4-lanes/08-VALIDATION.md and gather missing proof or fixes.",
+      "next_action": "Inspect 08-VALIDATION.md and re-run milestone validation"
+    },
+    {
+      "id": "m009-modes-friction",
+      "priority": "P1",
+      "status": "open",
+      "source": "GSD",
+      "ref": "M009 / R005-R006",
+      "gh_issue": null,
+      "area": "Modes & Screen Time",
+      "lane": "screentime-modes",
+      "branch": null,
+      "title": "M009 S01-S02: Modes (AutomaticZenRule + context) and pause-before-open screen-time friction",
+      "note": "Implement named Modes (Home, Work, Sleep, Meeting) with AutomaticZenRule/ZenDeviceEffects and replace soft/hard overlays with pause-before-open breathing friction & mode-based app blocking (D012).",
+      "next_action": "Start after M008 validation passes"
+    },
+    {
+      "id": "m009-sempkm-bridge",
+      "priority": "P1",
+      "status": "open",
+      "source": "GSD",
+      "ref": "M009 / R017",
+      "gh_issue": null,
+      "area": "SemPKM Integration",
+      "lane": "sempkm-bridge",
+      "branch": null,
+      "title": "M009 S03: Opt-in service-bridge module for SemPKM context push & persona switches",
+      "note": "Sole INTERNET permission holder (off until instance URL + API key configured per D014). Pushes context (zone, activity, time period, calendar, focus_mode, notification_pressure) and receives persona mode switches.",
+      "next_action": "Design service-bridge module boundary after M009 S01"
+    },
+    {
+      "id": "idea-001",
+      "priority": "P2",
+      "status": "open",
+      "source": "Backlog",
+      "ref": "IDEA-001",
+      "gh_issue": null,
+      "area": "Notifications / Workflows",
+      "lane": "notif-ui",
+      "branch": null,
+      "title": "Attachable notification actions & workflows (gestures / menu items: send to friend, AI bot, SemPKM inbox)",
+      "note": "Allow tying custom actions or workflows to specific notifications, senders, apps, or lanes — e.g. attaching a swipe gesture or context menu item on a chat notification to 'Send to friend' (Android Share/direct target), 'Send to AI bot for processing', or 'Send to SemPKM inbox'. Must respect local-first data residency (D014): network/AI/SemPKM targets stay strictly opt-in via service-bridge or explicit user-triggered Android Intents.",
+      "next_action": "Design action/workflow schema (triggers, swipe/menu bindings, local Share Intents vs opt-in SemPKM/AI bridge targets)"
+    },
+    {
+      "id": "r015-reply-matrix",
+      "priority": "P3",
+      "status": "deferred",
+      "source": "GSD",
+      "ref": "R015",
+      "gh_issue": null,
+      "area": "Notification Mirroring",
+      "lane": "notif-service",
+      "branch": null,
+      "title": "Third-party mirrored notification reply matrix (Gmail, WhatsApp, Signal, Telegram, Slack)",
+      "note": "Deferred from M008 (reply/open forwarding already verified via tools/reply-probe and Google Messages SMS). Validate RemoteInput forwarding quirks across major messaging/email apps on real devices.",
+      "next_action": "Revisit in post-M009 device testing pass"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "M007",
+      "title": "v0.3 Doorman",
+      "status": "done"
+    },
+    {
+      "id": "M008",
+      "title": "v0.4 Lanes",
+      "status": "active"
+    },
+    {
+      "id": "M009",
+      "title": "v0.5 Modes and bridge",
+      "status": "planned"
+    },
+    {
+      "id": "M006",
+      "title": "v1.0 Stable Release",
+      "status": "planned"
+    },
+    {
+      "id": "M003",
+      "title": "v0.3 Learning & Blocking (superseded)",
+      "status": "paused"
+    },
+    {
+      "id": "M004",
+      "title": "v0.4 Context & Lock (superseded)",
+      "status": "paused"
+    },
+    {
+      "id": "M005",
+      "title": "v0.5 Polish (superseded)",
+      "status": "paused"
+    }
+  ],
+  "unmerged_branches": [],
+  "research_docs": [
+    {
+      "path": "PROJECT.md",
+      "status": "Active",
+      "takeaway": "Core vision, pillars, and architecture overview for Doorman (AndroidUsageControl)."
+    },
+    {
+      "path": ".gsd/REQUIREMENTS.md",
+      "status": "Active",
+      "takeaway": "Explicit capability and coverage contract (R001-R017) mapped to milestone slices."
+    },
+    {
+      "path": ".gsd/DECISIONS.md",
+      "status": "Accepted",
+      "takeaway": "Architectural decisions including Doorman identity (D010), mirroring (D011), friction (D012), M3 Expressive UI (D013), and local-first/SemPKM bridge residency (D014)."
+    },
+    {
+      "path": "docs/mirror-device-matrix.md",
+      "status": "Active",
+      "takeaway": "Device verification matrix for notification mirroring and RemoteInput reply forwarding."
+    },
+    {
+      "path": "docs/batch-verification.md",
+      "status": "Active",
+      "takeaway": "Verification notes for AlarmManager batching, deferral bounds, and breakthrough delivery."
+    }
+  ]
+}
